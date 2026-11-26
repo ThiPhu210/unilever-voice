@@ -1,140 +1,131 @@
-import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
-import { checkBa, login, setPassword } from "../api";
-import { Banner, Button, Field } from "../components";
-import { C, S } from "../theme";
-import { AuthResult } from "../types";
+import { Ionicons } from '@expo/vector-icons';
+import React, { useState } from 'react';
+import { Pressable, TextInput, View } from 'react-native';
+import { checkBa, login, setPassword } from '../api';
+import { AuthResult } from '../types';
+import { Body, Btn, Screen, T } from '../ui/ui';
+import { colors } from '../ui/theme';
 
-type Step = "code" | "login" | "create";
 const MIN_PW = 8;
+type Step = 'code' | 'login' | 'create';
 
 /** "1.2.3.4:8000" -> "http://1.2.3.4:8000"; bỏ "/" cuối. */
 function normalizeServer(v: string): string {
-  const t = v.trim().replace(/\/+$/, "");
+  const t = v.trim().replace(/\/+$/, '');
   return !t || /^https?:\/\//i.test(t) ? t : `http://${t}`;
 }
 
+// Màn hình 1: Đăng nhập bằng mã nhân viên (mã BA) và mật khẩu. Lần đầu: tự đặt mật khẩu. Quên mật khẩu: SA Supervisor đặt lại.
 export default function LoginScreen({ server: initialServer, initialCode, notice, onLoggedIn }: {
   server: string; initialCode: string; notice?: string;
   onLoggedIn: (r: AuthResult, server: string) => Promise<void>;
-}) {
-  const insets = useSafeAreaInsets();
-  const [step, setStep] = useState<Step>("code");
+}): React.ReactElement {
+  const [step, setStep] = useState<Step>('code');
   const [code, setCode] = useState(initialCode);
-  const [pw, setPw] = useState("");
-  const [pw2, setPw2] = useState("");
+  const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
   const [server, setServer] = useState(initialServer);
-  const [showServer, setShowServer] = useState(!initialServer); // chưa có server thì mở sẵn ô nhập
+  const [showServer, setShowServer] = useState(!initialServer);
+  const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
+  const [error, setError] = useState('');
   const baCode = code.trim();
+  const srv = normalizeServer(server);
 
-  function back() {
-    setStep("code"); setPw(""); setPw2(""); setError(null);
-  }
+  const run = async (fn: () => Promise<void>): Promise<void> => {
+    if (busy) return;
+    setBusy(true); setError('');
+    try { await fn(); } catch (e: any) { setError(String(e?.message || e)); } finally { setBusy(false); }
+  };
 
-  async function run(fn: () => Promise<void>) {
-    setBusy(true); setError(null);
-    try { await fn(); }
-    catch (e: any) { setError(String(e?.message || e)); }
-    finally { setBusy(false); }
-  }
-
-  const next = () => run(async () => {
-    if (!baCode) throw new Error("Hãy nhập mã BA");
-    const srv = normalizeServer(server);
-    if (!srv) { setShowServer(true); throw new Error("Hãy nhập địa chỉ server"); }
+  const next = (): Promise<void> => run(async () => {
+    if (!baCode) throw new Error('Hãy nhập mã nhân viên');
+    if (!srv) { setShowServer(true); throw new Error('Hãy nhập địa chỉ máy chủ'); }
     setServer(srv);
     const { status } = await checkBa(srv, baCode);
-    if (status === "unknown") throw new Error("Mã BA này chưa được cấp. Hãy liên hệ quản lý.");
-    setStep(status === "set_password" ? "create" : "login");
+    if (status === 'unknown') throw new Error('Mã nhân viên này chưa được cấp. Hãy liên hệ SA Supervisor.');
+    setStep(status === 'set_password' ? 'create' : 'login');
   });
-
-  const doLogin = () => run(async () => {
-    if (!pw) throw new Error("Hãy nhập mật khẩu");
-    await onLoggedIn(await login(normalizeServer(server), baCode, pw), normalizeServer(server));
+  const doLogin = (): Promise<void> => run(async () => {
+    if (!pw) throw new Error('Hãy nhập mật khẩu');
+    await onLoggedIn(await login(srv, baCode, pw), srv);
   });
-
-  const doCreate = () => run(async () => {
+  const doCreate = (): Promise<void> => run(async () => {
     if (pw.length < MIN_PW) throw new Error(`Mật khẩu cần ít nhất ${MIN_PW} ký tự`);
-    if (pw !== pw2) throw new Error("Hai lần nhập mật khẩu chưa giống nhau");
-    await onLoggedIn(await setPassword(normalizeServer(server), baCode, pw), normalizeServer(server));
+    if (pw !== pw2) throw new Error('Hai lần nhập mật khẩu chưa giống nhau');
+    await onLoggedIn(await setPassword(srv, baCode, pw), srv);
   });
 
-  const title = step === "code" ? "Đăng nhập" : step === "login" ? "Chào mừng trở lại" : "Tạo mật khẩu";
-  const sub =
-    step === "code" ? "Nhập mã BA của bạn để bắt đầu ghi âm tư vấn."
-    : step === "login" ? `Mã BA ${baCode}. Nhập mật khẩu để tiếp tục.`
-    : `Đây là lần đầu bạn đăng nhập với mã ${baCode}. Hãy tự đặt mật khẩu của riêng bạn.`;
+  const input = { minHeight: 52, borderRadius: 16, borderWidth: 1.5, borderColor: colors.brown, backgroundColor: colors.white, paddingHorizontal: 14, fontSize: 16, color: colors.brown } as const;
+  const msg = error || (step === 'code' ? notice : '') || '';
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ flexGrow: 1, padding: S.page, paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 }}>
-        <View style={st.logo} accessibilityElementsHidden importantForAccessibility="no">
-          <Ionicons name="mic" size={34} color={C.primary} />
+    <Screen>
+      <Body gap={18}>
+        <View style={{ alignItems: 'center', gap: 12, paddingTop: 36 }}>
+          <View style={{ width: 72, height: 72, borderRadius: 24, backgroundColor: colors.orange, borderWidth: 2, borderColor: colors.brown, alignItems: 'center', justifyContent: 'center' }}>
+            <T size={26} weight={800}>AH</T>
+          </View>
+          <T size={24} weight={800}>An Hoà SA</T>
+          <T size={14} color={colors.muted} align="center">
+            {step === 'code' ? 'Đăng nhập để bắt đầu ca làm việc'
+              : step === 'login' ? `Mã ${baCode}. Nhập mật khẩu để tiếp tục.`
+              : `Lần đầu đăng nhập với mã ${baCode}. Hãy tự đặt mật khẩu.`}
+          </T>
         </View>
-        <Text style={st.h1} accessibilityRole="header">{title}</Text>
-        <Text style={st.sub}>{sub}</Text>
 
-        {!!notice && step === "code" && <Banner tone="warn" text={notice} style={{ marginTop: S.lg, marginBottom: 0 }} />}
+        {msg ? (
+          <View accessibilityRole="alert" style={{ padding: 12, borderRadius: 14, backgroundColor: colors.alertBg, borderWidth: 1.5, borderColor: colors.alertText }}>
+            <T size={13} weight={600} color={colors.alertText}>{msg}</T>
+          </View>
+        ) : null}
 
-        {step === "code" && (
+        {step === 'code' ? (
           <>
-            <Field label="Mã BA" value={code} onChangeText={setCode} placeholder="vd BA001" autoComplete="username"
-              textContentType="username" returnKeyType="go" onSubmitEditing={next} editable={!busy} />
-            {showServer && (
-              <Field label="Địa chỉ server" value={server} onChangeText={setServer} placeholder="http://1.2.3.4"
-                keyboardType="url" returnKeyType="go" onSubmitEditing={next} editable={!busy} />
-            )}
+            <View style={{ gap: 6 }}>
+              <T size={13} weight={600}>Mã nhân viên</T>
+              <TextInput value={code} onChangeText={setCode} placeholder="Ví dụ: BA001" autoCapitalize="characters" autoCorrect={false} editable={!busy}
+                onSubmitEditing={() => void next()} style={input} accessibilityLabel="Mã nhân viên" />
+            </View>
+            {showServer ? (
+              <View style={{ gap: 6 }}>
+                <T size={13} weight={600}>Địa chỉ máy chủ</T>
+                <TextInput value={server} onChangeText={setServer} placeholder="http://1.2.3.4" autoCapitalize="none" autoCorrect={false} keyboardType="url"
+                  editable={!busy} onSubmitEditing={() => void next()} style={input} accessibilityLabel="Địa chỉ máy chủ" />
+              </View>
+            ) : null}
           </>
+        ) : (
+          <View style={{ gap: 6 }}>
+            <T size={13} weight={600}>{step === 'create' ? 'Mật khẩu mới (ít nhất 8 ký tự)' : 'Mật khẩu'}</T>
+            <View>
+              <TextInput value={pw} onChangeText={setPw} secureTextEntry={!showPw} autoCapitalize="none" autoCorrect={false} autoFocus editable={!busy}
+                onSubmitEditing={() => void (step === 'login' ? doLogin() : doCreate())} style={[input, { paddingRight: 56 }]} accessibilityLabel="Mật khẩu" />
+              <Pressable onPress={() => setShowPw(!showPw)} accessibilityLabel={showPw ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                style={{ position: 'absolute', right: 0, top: 0, width: 52, height: 52, alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name={showPw ? 'eye-off-outline' : 'eye-outline'} size={22} color={colors.brown} />
+              </Pressable>
+            </View>
+            {step === 'create' ? (
+              <>
+                <T size={13} weight={600} style={{ marginTop: 10 }}>Nhập lại mật khẩu</T>
+                <TextInput value={pw2} onChangeText={setPw2} secureTextEntry={!showPw} autoCapitalize="none" autoCorrect={false} editable={!busy}
+                  onSubmitEditing={() => void doCreate()} style={input} accessibilityLabel="Nhập lại mật khẩu" />
+              </>
+            ) : null}
+          </View>
         )}
 
-        {step === "login" && (
-          <Field label="Mật khẩu" value={pw} onChangeText={setPw} secure autoComplete="current-password"
-            textContentType="password" returnKeyType="go" onSubmitEditing={doLogin} editable={!busy} autoFocus />
-        )}
-
-        {step === "create" && (
-          <>
-            <Field label="Mật khẩu mới" value={pw} onChangeText={setPw} secure autoComplete="new-password"
-              textContentType="newPassword" editable={!busy} autoFocus />
-            <Text style={st.hint}>Ít nhất {MIN_PW} ký tự. Chỉ bạn biết mật khẩu này; quên thì liên hệ quản lý để đặt lại.</Text>
-            <Field label="Nhập lại mật khẩu" value={pw2} onChangeText={setPw2} secure autoComplete="new-password"
-              textContentType="newPassword" returnKeyType="go" onSubmitEditing={doCreate} editable={!busy} />
-          </>
-        )}
-
-        {!!error && <Banner tone="bad" text={error} style={{ marginTop: S.lg, marginBottom: 0 }} />}
-
-        <Button
-          label={step === "code" ? "Tiếp tục" : step === "login" ? "Đăng nhập" : "Tạo mật khẩu và vào app"}
-          onPress={step === "code" ? next : step === "login" ? doLogin : doCreate}
-          loading={busy} style={{ marginTop: S.xl }} />
-
-        {step !== "code" && (
-          <Button kind="ghost" label="Dùng mã BA khác" onPress={back} disabled={busy} style={{ marginTop: S.md }} />
-        )}
-
-        {step === "code" && !showServer && (
-          <TouchableOpacity onPress={() => setShowServer(true)} accessibilityRole="button" hitSlop={10} style={st.srvLink}>
-            <Text style={st.srvT}>Cài đặt địa chỉ server</Text>
-          </TouchableOpacity>
-        )}
-        {step === "login" && <Text style={[st.hint, { textAlign: "center", marginTop: S.xl }]}>Quên mật khẩu? Liên hệ quản lý để đặt lại.</Text>}
-      </ScrollView>
-    </KeyboardAvoidingView>
+        <Btn label={busy ? 'Đang xử lý…' : step === 'code' ? 'Tiếp tục' : step === 'login' ? 'Đăng nhập' : 'Tạo mật khẩu và vào app'}
+          onPress={() => void (step === 'code' ? next() : step === 'login' ? doLogin() : doCreate())} />
+        {step !== 'code' ? <Btn label="Dùng mã khác" variant="secondary" onPress={() => { setStep('code'); setPw(''); setPw2(''); setError(''); }} /> : null}
+        {step === 'code' && !showServer ? (
+          <Pressable onPress={() => setShowServer(true)} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <T size={14} weight={700} color="#B4540A" style={{ textDecorationLine: 'underline' }}>Cài đặt địa chỉ máy chủ</T>
+          </Pressable>
+        ) : null}
+        {step === 'login' ? <T size={13} color={colors.muted} align="center">Quên mật khẩu? Liên hệ SA Supervisor để được cấp lại.</T> : null}
+      </Body>
+    </Screen>
   );
 }
-
-const st = StyleSheet.create({
-  logo: { width: 72, height: 72, borderRadius: 22, backgroundColor: C.tint, alignItems: "center", justifyContent: "center", marginBottom: S.xl },
-  h1: { fontSize: 30, fontWeight: "800", color: C.ink },
-  sub: { color: C.muted, marginTop: 6, lineHeight: 21, fontSize: 15 },
-  hint: { color: C.muted, marginTop: S.sm, lineHeight: 19, fontSize: 13 },
-  srvLink: { alignSelf: "center", marginTop: S.xl, padding: S.sm },
-  srvT: { color: C.primary, fontWeight: "700" },
-});

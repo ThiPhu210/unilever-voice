@@ -1,136 +1,98 @@
-import { ComponentProps, useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, StatusBar, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
+import {
+  BeVietnamPro_400Regular,
+  BeVietnamPro_500Medium,
+  BeVietnamPro_600SemiBold,
+  BeVietnamPro_700Bold,
+  BeVietnamPro_800ExtraBold,
+  useFonts,
+} from '@expo-google-fonts/be-vietnam-pro';
+import { StatusBar } from 'expo-status-bar';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { setUnauthorizedHandler } from './src/api';
+import { Navigator } from './src/nav';
+import AccountScreen from './src/screens/AccountScreen';
+import ConfirmScreen from './src/screens/ConfirmScreen';
+import EndOfShiftScreen from './src/screens/EndOfShiftScreen';
+import HomeScreen from './src/screens/HomeScreen';
+import LoginScreen from './src/screens/LoginScreen';
+import OrdersScreen from './src/screens/OrdersScreen';
+import RecordScreen from './src/screens/RecordScreen';
+import ReportScreen from './src/screens/ReportScreen';
+import StartShiftScreen from './src/screens/StartShiftScreen';
+import { AppProvider, useApp } from './src/store';
+import { clearToken, loadSettings, saveSettings } from './src/storage';
+import { AuthResult, Settings } from './src/types';
+import { colors } from './src/ui/theme';
 
-import { setUnauthorizedHandler } from "./src/api";
-import { clearToken, loadSettings, saveSettings } from "./src/storage";
-import { C, S, shadow } from "./src/theme";
-import { AuthResult, Settings } from "./src/types";
+const SCREENS = {
+  StartShift: StartShiftScreen, Home: HomeScreen, Record: RecordScreen, Confirm: ConfirmScreen,
+  Orders: OrdersScreen, EndOfShift: EndOfShiftScreen, Report: ReportScreen, Account: AccountScreen,
+};
 
-import LoginScreen from "./src/screens/LoginScreen";
-import RecordScreen from "./src/screens/RecordScreen";
-import HistoryScreen from "./src/screens/HistoryScreen";
-import DetailScreen from "./src/screens/DetailScreen";
-import SettingsScreen from "./src/screens/SettingsScreen";
-
-type Tab = "record" | "history" | "settings";
-type IconName = ComponentProps<typeof Ionicons>["name"];
-
-const TABS: { key: Tab; label: string; icon: IconName; on: IconName }[] = [
-  { key: "record", label: "Ghi âm", icon: "mic-outline", on: "mic" },
-  { key: "history", label: "Lịch sử", icon: "time-outline", on: "time" },
-  { key: "settings", label: "Cài đặt", icon: "settings-outline", on: "settings" },
-];
-
-export default function App() {
+export default function App(): React.ReactElement {
+  const [loaded] = useFonts({
+    BeVietnamPro_400Regular, BeVietnamPro_500Medium, BeVietnamPro_600SemiBold, BeVietnamPro_700Bold, BeVietnamPro_800ExtraBold,
+  });
   return (
     <SafeAreaProvider>
-      <AppContent />
+      <StatusBar style="dark" />
+      {loaded ? <Root /> : <Loading />}
     </SafeAreaProvider>
   );
 }
 
-function AppContent() {
-  const insets = useSafeAreaInsets();
+const Loading = (): React.ReactElement => (
+  <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
+    <ActivityIndicator color={colors.brown} />
+  </View>
+);
+
+function Root(): React.ReactElement {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [notice, setNotice] = useState<string | undefined>();
-  const [tab, setTab] = useState<Tab>("record");
-  const [detail, setDetail] = useState<string | null>(null);
-  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => { loadSettings().then(setSettings); }, []);
 
-  /** Đăng xuất (BA bấm, hoặc server báo token hết hạn): xoá token, về màn đăng nhập. */
+  /** Đăng xuất (SA bấm, hoặc server báo token hết hạn): xoá token, về màn đăng nhập. Bản ghi chưa gửi vẫn giữ trên máy. */
   const signOut = useCallback(async (msg?: string) => {
     await clearToken();
-    setSettings((s) => (s ? { ...s, token: "" } : s));
+    setSettings((s) => (s ? { ...s, token: '' } : s));
     setNotice(msg);
-    setTab("record");
-    setDetail(null);
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => { signOut("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại."); });
+    setUnauthorizedHandler(() => { void signOut('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.'); });
     return () => setUnauthorizedHandler(null);
   }, [signOut]);
 
-  async function handleLoggedIn(r: AuthResult, server: string) {
+  async function handleLoggedIn(r: AuthResult, server: string): Promise<void> {
     if (!settings) return;
     const sameBa = settings.saId.toLowerCase() === r.sa_id.toLowerCase();
     const next: Settings = {
       ...settings, server, token: r.token, saId: r.sa_id, saName: r.sa_name || r.sa_id,
-      // đổi sang BA khác thì không mang cửa hàng của người trước sang
-      store: sameBa && settings.store ? settings.store : (r.store || ""),
+      store: sameBa && settings.store ? settings.store : (r.store || ''),
     };
     await saveSettings(next);
     setNotice(undefined);
-    setTab("record");
     setSettings(next);
   }
 
-  if (!settings) {
-    return (
-      <View style={st.center}>
-        <ActivityIndicator color={C.brand} />
-      </View>
-    );
-  }
-
-  // Chưa đăng nhập: màn đăng nhập là màn đầu tiên (tự xử lý vùng an toàn, không có thanh tab).
+  if (!settings) return <Loading />;
   if (!settings.token) {
-    return (
-      <>
-        <StatusBar barStyle="dark-content" />
-        <LoginScreen server={settings.server} initialCode={settings.saId} notice={notice} onLoggedIn={handleLoggedIn} />
-      </>
-    );
+    return <LoginScreen server={settings.server} initialCode={settings.saId} notice={notice} onLoggedIn={handleLoggedIn} />;
   }
-
   return (
-    <SafeAreaView style={st.root} edges={["top", "left", "right"]}>
-      <StatusBar barStyle="dark-content" />
-
-      <View style={{ flex: 1 }}>
-        {tab === "record" && (
-          <RecordScreen settings={settings} onUploaded={() => setRefreshKey((k) => k + 1)} />
-        )}
-        {tab === "history" && !detail && (
-          <HistoryScreen settings={settings} refreshKey={refreshKey} onOpen={setDetail} />
-        )}
-        {tab === "history" && detail && (
-          <DetailScreen settings={settings} id={detail} onBack={() => setDetail(null)} />
-        )}
-        {tab === "settings" && (
-          <SettingsScreen settings={settings} onSaved={setSettings} onLogout={() => signOut()} />
-        )}
-      </View>
-
-      <View style={[st.tabs, { paddingBottom: Math.max(insets.bottom, S.sm) }]}>
-        {TABS.map((t) => {
-          const active = tab === t.key;
-          return (
-            <TouchableOpacity
-              key={t.key} style={st.tab} accessibilityRole="tab" accessibilityState={{ selected: active }}
-              accessibilityLabel={t.label} activeOpacity={0.7}
-              onPress={() => { setTab(t.key); setDetail(null); }}
-            >
-              <View style={[st.bar, active && { backgroundColor: C.primary }]} />
-              <Ionicons name={active ? t.on : t.icon} size={24} color={active ? C.primary : C.muted} />
-              <Text style={[st.tabT, active && { color: C.primary, fontWeight: "700" }]}>{t.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-    </SafeAreaView>
+    <AppProvider server={settings} setServer={setSettings} onSignOut={() => { void signOut(); }}>
+      <Gate />
+    </AppProvider>
   );
 }
 
-const st = StyleSheet.create({
-  root: { flex: 1, backgroundColor: C.bg },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: C.bg },
-  tabs: { flexDirection: "row", backgroundColor: C.card, borderTopWidth: 1, borderTopColor: C.line, ...shadow },
-  tab: { flex: 1, alignItems: "center", paddingBottom: 2, gap: 2 },
-  bar: { alignSelf: "stretch", marginHorizontal: S.xl, height: 3, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, marginBottom: 6, backgroundColor: "transparent" },
-  tabT: { color: C.muted, fontSize: 12 },
-});
+/** Đợi tải xong ca hôm nay rồi mới vào: đang có ca mở thì vào thẳng Trang chủ, chưa thì vào Bắt đầu ca. */
+function Gate(): React.ReactElement {
+  const { state } = useApp();
+  if (!state.ready) return <Loading />;
+  return <Navigator initial={state.activeShift ? 'Home' : 'StartShift'} screens={SCREENS} />;
+}

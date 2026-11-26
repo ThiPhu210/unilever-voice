@@ -78,5 +78,5 @@ def exists(ref: str | None) -> bool:
     if not ref:
         return False
     if is_s3(ref):
-        return True   # không gọi S3 chỉ để kiểm tra tồn tại; lỗi sẽ lộ ra khi cấp URL / tải
+        return True   
     return os.path.exists(ref)

@@ -8,7 +8,7 @@ import { ratio, sortTokens, tokenSet, tokenSetRatioSets } from "./fuzz";
 import { SIZE_RE } from "./tokens";
 import { pyRoundTo } from "./util";
 
-export type Sku = { sku_id: string; name: string; unit: string; barcode?: string };
+export type Sku = { sku_id: string; name: string; unit: string; barcode?: string; premium?: boolean };
 /** [sku_id, alias_words (khoá âm), alias_size | null] */
 export type IndexRow = [string, string, string | null];
 export type CatalogPayload = { version: string; skus: Sku[]; index: IndexRow[]; hotwords?: string[] };

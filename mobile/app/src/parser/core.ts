@@ -34,6 +34,7 @@ const isInt = (t: string) => /^\d+$/.test(t);
 export type Seg = [number | null, string[], number | null];   // [số lượng, tên (list từ), giá]
 export type Item = {
   raw: string; qty: number; qty_assumed: boolean; price: number; price_missing: boolean;
+  original_price?: number;   // giá lúc ghi âm (app An Hoà: SA sửa giá thì khác `price`)
   sku_id: string; sku_name: string; conf: number; candidates: { sku_id: string; name: string; score: number }[]; need_confirm: boolean;
 };
 export type Order = {

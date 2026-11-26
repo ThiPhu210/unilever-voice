@@ -1,18 +1,27 @@
 import { useEffect, useState } from "react";
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Alert, KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
 import { deleteVoiceprint, pendingCount, ping, revokeToken, voiceprintStatus } from "../api";
-import { Banner, Button, Card, Field, Pill, Title } from "../components";
+import { Banner, Button, Card, ConfirmSheet, Field, Pill, Row, T, Title, Toggle } from "../components";
 import EnrollScreen from "./EnrollScreen";
 import { saveSettings } from "../storage";
 import { OfflineStatus, downloadOfflineModel, offlineStatus } from "../stt";
-import { C, S } from "../theme";
+import { colors } from "../theme";
 import { Settings } from "../types";
+
+/** "Nguyễn Thị Mai" -> "NM"; một từ -> chữ đầu. */
+function initials(name: string): string {
+  const w = name.trim().split(/\s+/).filter(Boolean);
+  if (w.length === 0) return "?";
+  const first = w[0].charAt(0), last = w.length > 1 ? w[w.length - 1].charAt(0) : "";
+  return (first + last).toUpperCase();
+}
+
+const Section = ({ title }: { title: string }) => <T size={14} weight={700}>{title}</T>;
+const divider = { borderTopWidth: 1, borderColor: colors.divider } as const;
 
 export default function SettingsScreen({ settings, onSaved, onLogout }: {
   settings: Settings; onSaved: (s: Settings) => void; onLogout: () => void;
 }) {
-  const insets = useSafeAreaInsets();
   const [store, setStore] = useState(settings.store);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -21,12 +30,20 @@ export default function SettingsScreen({ settings, onSaved, onLogout }: {
   const [offline, setOffline] = useState<OfflineStatus | null>(null);
   const [offlineMsg, setOfflineMsg] = useState("");
   const [dl, setDl] = useState(false);
+  const [askRemoveVoice, setAskRemoveVoice] = useState(false);
+  const [logoutMsg, setLogoutMsg] = useState<string | null>(null);   // có chữ = đang hỏi xác nhận đăng xuất
 
   const checkOffline = () => offlineStatus().then(setOffline);
   useEffect(() => { checkOffline(); }, []);
 
   async function toggleOffline(v: boolean) {
     const next = { ...settings, offlineStt: v };
+    await saveSettings(next);
+    onSaved(next);
+  }
+
+  async function setLarge(v: boolean) {
+    const next = { ...settings, largeText: v };
     await saveSettings(next);
     onSaved(next);
   }
@@ -43,24 +60,21 @@ export default function SettingsScreen({ settings, onSaved, onLogout }: {
   }, [settings.server, settings.token, settings.saId]);
 
   function removeVoice() {
-    Alert.alert("Xoá dấu giọng?", "Hệ thống sẽ không còn phân biệt lời bạn và lời khách trong các cuộc tư vấn mới.", [
-      { text: "Huỷ", style: "cancel" },
-      { text: "Xoá", style: "destructive", onPress: () => deleteVoiceprint(settings).then(() => setEnrolled(false)).catch((e) => Alert.alert("Lỗi", String(e?.message || e))) },
-    ]);
+    setAskRemoveVoice(false);
+    deleteVoiceprint(settings).then(() => setEnrolled(false)).catch((e) => Alert.alert("Lỗi", String(e?.message || e)));
   }
 
   async function confirmLogout() {
     const n = await pendingCount().catch(() => 0);
-    Alert.alert(
-      "Đăng xuất?",
-      n > 0
-        ? `Còn ${n} bản ghi chưa gửi. Chúng được giữ trên máy và tự gửi khi bạn đăng nhập lại.`
-        : "Bạn sẽ cần nhập lại mật khẩu để vào app.",
-      [
-        { text: "Huỷ", style: "cancel" },
-        { text: "Đăng xuất", style: "destructive", onPress: async () => { await revokeToken(settings); onLogout(); } },
-      ],
-    );
+    setLogoutMsg(n > 0
+      ? `Còn ${n} bản ghi chưa gửi. Chúng được giữ trên máy và tự gửi khi bạn đăng nhập lại.`
+      : "Bạn sẽ cần nhập lại mật khẩu để vào app.");
+  }
+
+  async function doLogout() {
+    setLogoutMsg(null);
+    await revokeToken(settings);
+    onLogout();
   }
 
   if (enrolling) {
@@ -81,69 +95,100 @@ export default function SettingsScreen({ settings, onSaved, onLogout }: {
     } finally { setBusy(false); }
   }
 
-  const initial = (settings.saName || settings.saId || "?").trim().charAt(0).toUpperCase();
+  const displayName = settings.saName || settings.saId;
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView contentContainerStyle={{ padding: S.page, paddingTop: insets.top + S.lg, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
-        <Title>Cài đặt</Title>
+      <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 16, paddingBottom: 28, gap: 16 }} keyboardShouldPersistTaps="handled">
+        <Title>Tài khoản và cài đặt</Title>
 
-        <Card>
-          <View style={st.acc}>
-            <View style={st.avatar}><Text style={st.avatarT}>{initial}</Text></View>
-            <View style={{ flex: 1 }}>
-              <Text style={st.name} numberOfLines={1}>{settings.saName || settings.saId}</Text>
-              <Text style={st.meta}>Mã BA: {settings.saId}</Text>
-              <Text style={st.meta} numberOfLines={1}>{settings.server.replace(/^https?:\/\//, "")}</Text>
+        <Card highlight style={{ gap: 14 }}>
+          <Row gap={14}>
+            <View style={{ width: 60, height: 60, borderRadius: 20, backgroundColor: colors.orange, borderWidth: 2, borderColor: colors.brown, alignItems: "center", justifyContent: "center" }}>
+              <T size={22} weight={800}>{initials(displayName)}</T>
             </View>
+            <View style={{ flex: 1 }}>
+              <T size={20} weight={800} numberOfLines={1}>{displayName}</T>
+              <T size={13} color={colors.muted2}>Mã nhân viên {settings.saId}</T>
+            </View>
+          </Row>
+          <View style={{ gap: 6, paddingTop: 12, borderTopWidth: 1.5, borderStyle: "dashed", borderColor: colors.brown }}>
+            <Row style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+              <T size={13} color={colors.muted2}>Điểm bán</T>
+              <T size={13} weight={700} align="right" style={{ flex: 1 }}>{settings.store || "Chưa đặt"}</T>
+            </Row>
+            <Row style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+              <T size={13} color={colors.muted2}>Server</T>
+              <T size={13} weight={700} align="right" numberOfLines={1} style={{ flex: 1 }}>{settings.server.replace(/^https?:\/\//, "")}</T>
+            </Row>
           </View>
         </Card>
 
-        <Text style={st.sec}>Điểm bán</Text>
-        <Field label="Cửa hàng / điểm bán" value={store} onChangeText={setStore} autoCapitalize="words" style={{ marginTop: S.sm }} />
-        <Button label="Lưu và kiểm tra kết nối" onPress={save} loading={busy} style={{ marginTop: S.lg }} />
-        {status && <Banner tone={status.ok ? "ok" : "bad"} text={status.text} style={{ marginTop: S.md, marginBottom: 0 }} />}
+        <View style={{ gap: 8 }}>
+          <Section title="Điểm bán" />
+          <Card style={{ gap: 12 }}>
+            <Field label="Cửa hàng / điểm bán" value={store} onChangeText={setStore} autoCapitalize="words" />
+            <Button label="Lưu và kiểm tra kết nối" onPress={save} loading={busy} />
+            {status && <Banner tone={status.ok ? "ok" : "bad"} text={status.text} />}
+          </Card>
+        </View>
 
-        <Text style={st.sec}>Nhận dạng giọng nói</Text>
-        <Card style={{ marginTop: S.sm }}>
-          <Pill
-            text={!offline ? "Đang kiểm tra..." : !offline.supported ? "Máy không hỗ trợ offline" : offline.installed ? "Đã cài gói tiếng Việt" : "Chưa cài gói tiếng Việt"}
-            tone={offline?.installed ? "green" : "amber"} />
-          <View style={{ flexDirection: "row", alignItems: "center", marginTop: S.md, gap: S.md }}>
-            <Text style={{ flex: 1, color: C.ink, fontWeight: "700" }}>Nhận dạng offline trên máy</Text>
-            <Switch value={!!settings.offlineStt} onValueChange={toggleOffline} disabled={!offline?.installed} accessibilityLabel="Nhận dạng offline" />
-          </View>
-          <Text style={{ color: C.muted, lineHeight: 20, marginTop: S.sm }}>
-            Nhanh hơn, dùng được khi không có mạng và không gửi âm thanh cho Google/Apple. Cần tải gói tiếng Việt một lần (khoảng vài chục MB). Chất lượng có thể khác chế độ online.
-          </Text>
-          {offline?.supported && !offline.installed && (
-            <Button kind="ghost" label="Tải gói tiếng Việt" onPress={getModel} loading={dl} style={{ marginTop: S.md }} />
-          )}
-          {!!offline?.reason && <Text style={{ color: C.muted, marginTop: S.sm }}>Lý do: {offline.reason}.</Text>}
-          {!!offlineMsg && <Banner tone="info" text={offlineMsg} style={{ marginTop: S.md, marginBottom: 0 }} />}
-        </Card>
+        <View style={{ gap: 8 }}>
+          <Section title="Cài đặt" />
+          <Card style={{ padding: 0 }}>
+            <View style={{ padding: 16, gap: 10 }}>
+              <T size={14} weight={600}>Cỡ chữ</T>
+              <Row>
+                <Button flex small label="Vừa" kind={settings.largeText ? "secondary" : "primary"} onPress={() => setLarge(false)} />
+                <Button flex small label="Lớn" kind={settings.largeText ? "primary" : "secondary"} onPress={() => setLarge(true)} />
+              </Row>
+              <View style={{ padding: 10, borderRadius: 14, backgroundColor: colors.bg, borderWidth: 1.5, borderStyle: "dashed", borderColor: colors.dashed }}>
+                <T size={14} weight={600}>Ví dụ: OMO 800g × 2 · 168.000đ</T>
+              </View>
+            </View>
 
-        <Text style={st.sec}>Giọng nói của bạn</Text>
-        <Card style={{ marginTop: S.sm }}>
-          <Pill text={enrolled ? "Đã đăng ký" : enrolled === false ? "Chưa đăng ký" : "Chưa kiểm tra được"} tone={enrolled ? "green" : "amber"} />
-          <Text style={{ color: C.muted, lineHeight: 20, marginTop: S.sm }}>
-            Đăng ký giọng để hệ thống tách lời bạn và lời khách, giúp đọc đúng khách đồng ý hay từ chối.
-          </Text>
-          <Button kind="ghost" label={enrolled ? "Đăng ký lại giọng" : "Đăng ký giọng nói"} disabled={!settings.server || !settings.token}
-            onPress={() => setEnrolling(true)} style={{ marginTop: S.md }} />
-          {enrolled && <Button kind="ghost" label="Xoá dấu giọng" onPress={removeVoice} style={{ marginTop: S.sm }} />}
-        </Card>
+            <View style={[{ padding: 16, gap: 8 }, divider]}>
+              <Row>
+                <View style={{ flex: 1 }}>
+                  <T size={14} weight={600}>Nhận dạng offline trên máy</T>
+                  <T size={12} color={colors.muted}>
+                    {!offline ? "Đang kiểm tra..." : !offline.supported ? "Máy không hỗ trợ offline" : offline.installed ? "Đã cài gói tiếng Việt" : "Chưa cài gói tiếng Việt"}
+                  </T>
+                </View>
+                <Toggle value={!!settings.offlineStt} onChange={toggleOffline} disabled={!offline?.installed} label="Nhận dạng offline" />
+              </Row>
+              <T size={12} color={colors.muted2}>
+                Nhanh hơn, dùng được khi không có mạng và không gửi âm thanh cho Google/Apple. Cần tải gói tiếng Việt một lần (khoảng vài chục MB). Chất lượng có thể khác chế độ online.
+              </T>
+              {offline?.supported && !offline.installed && (
+                <Button small kind="secondary" label="Tải gói tiếng Việt" onPress={getModel} loading={dl} />
+              )}
+              {!!offline?.reason && <T size={12} color={colors.muted}>Lý do: {offline.reason}.</T>}
+              {!!offlineMsg && <Banner tone="info" text={offlineMsg} />}
+            </View>
+          </Card>
+        </View>
 
-        <Button kind="ghost" label="Đăng xuất" onPress={confirmLogout} style={{ marginTop: S.xl }} />
+        <View style={{ gap: 8 }}>
+          <Section title="Giọng nói của bạn" />
+          <Card style={{ gap: 10 }}>
+            <Pill text={enrolled ? "Đã đăng ký" : enrolled === false ? "Chưa đăng ký" : "Chưa kiểm tra được"} tone={enrolled ? "ok" : "warn"} />
+            <T size={13} color={colors.muted2}>
+              Đăng ký giọng để hệ thống tách lời bạn và lời khách, giúp đọc đúng khách đồng ý hay từ chối.
+            </T>
+            <Button kind="secondary" label={enrolled ? "Đăng ký lại giọng" : "Đăng ký giọng nói"} disabled={!settings.server || !settings.token}
+              onPress={() => setEnrolling(true)} />
+            {enrolled && <Button kind="danger" label="Xoá dấu giọng" onPress={() => setAskRemoveVoice(true)} />}
+          </Card>
+        </View>
+
+        <Button kind="danger" label="Đăng xuất" onPress={confirmLogout} />
       </ScrollView>
+
+      <ConfirmSheet visible={askRemoveVoice} title="Xoá dấu giọng?"
+        message="Hệ thống sẽ không còn phân biệt lời bạn và lời khách trong các cuộc tư vấn mới."
+        confirmLabel="Xoá" danger onCancel={() => setAskRemoveVoice(false)} onConfirm={removeVoice} />
+      <ConfirmSheet visible={logoutMsg !== null} title="Đăng xuất?" message={logoutMsg ?? ""}
+        confirmLabel="Đăng xuất" danger onCancel={() => setLogoutMsg(null)} onConfirm={doLogout} />
     </KeyboardAvoidingView>
   );
 }
-
-const st = StyleSheet.create({
-  sec: { marginTop: S.xl, fontSize: 13, fontWeight: "800", color: C.brand, textTransform: "uppercase", letterSpacing: 0.6 },
-  acc: { flexDirection: "row", alignItems: "center", gap: S.md },
-  avatar: { width: 52, height: 52, borderRadius: 26, backgroundColor: C.tint, alignItems: "center", justifyContent: "center" },
-  avatarT: { fontSize: 22, fontWeight: "800", color: C.brand },
-  name: { fontSize: 18, fontWeight: "800", color: C.ink },
-  meta: { color: C.muted, marginTop: 2 },
-});

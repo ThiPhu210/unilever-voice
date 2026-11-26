@@ -62,6 +62,7 @@ class Catalog:
                 self.rows.append(row)
                 self.skus[row["sku_id"]] = {
                     "sku_id": row["sku_id"], "name": row["name"], "unit": row["unit"], "barcode": row["barcode"],
+                    "premium": (row.get("premium") or "").strip().lower() in ("1", "true", "x", "yes", "có"),   # cột tuỳ chọn: hàng cao cấp
                 }
                 aliases = [a for a in row["aliases"].split("|") if a.strip()] + [row["name"]]
                 seen: set[tuple[str, str | None]] = set()
@@ -80,7 +81,7 @@ class Catalog:
         """Chỉ mục đã dựng sẵn cho app (on-device parser): app chỉ cần so khớp, không phải chạy lại brands/fold lúc nạp.
         `version` đổi khi danh mục/alias/luật phiên âm đổi -> app tải lại. `hotwords`: từ gợi ý cho bộ nhận dạng giọng nói của HĐH."""
         import hashlib, json
-        skus = [{"sku_id": s["sku_id"], "name": s["name"], "unit": s["unit"], "barcode": s["barcode"]} for s in self.skus.values()]
+        skus = [{"sku_id": s["sku_id"], "name": s["name"], "unit": s["unit"], "barcode": s["barcode"], "premium": s["premium"]} for s in self.skus.values()]
         index = [[a, b, c] for a, b, c in self.index]
         brands = [v[0] for v in BRAND_VI.values()]
         phrases = ["vậy mình chốt", "nghìn đồng", "ki lô gam", "mi li lít", "gam"]

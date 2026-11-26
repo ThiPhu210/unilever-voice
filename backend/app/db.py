@@ -87,12 +87,18 @@ CREATE TABLE IF NOT EXISTS ba_auth(
 CREATE TABLE IF NOT EXISTS auth_tokens(
     token_hash TEXT PRIMARY KEY, ba_key TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_auth_tokens_ba ON auth_tokens(ba_key);
+-- Ca làm việc của BA/SA (app/shifts.py): tối đa 2 ca/ngày, báo cáo cuối ca nộp xong thì khoá.
+CREATE TABLE IF NOT EXISTS shifts(
+    id TEXT PRIMARY KEY, sa_id TEXT NOT NULL, day TEXT NOT NULL, idx INTEGER NOT NULL, store TEXT,
+    started_at TEXT NOT NULL, submitted_at TEXT, customers INTEGER, note TEXT, report_json TEXT,
+    UNIQUE(sa_id, day, idx));
+CREATE INDEX IF NOT EXISTS idx_shifts_sa_day ON shifts(sa_id, day);
 """
 
 
 # Cột thêm cho phiên tạo từ app (nhận dạng giọng nói trên máy): DB đã có từ trước được thêm cột khi khởi động
 _SESSION_COLS = [("client_id", "TEXT"), ("source", "TEXT"), ("asr_engine", "TEXT"),
-                 ("parser_version", "TEXT"), ("parser_match", "INTEGER")]
+                 ("parser_version", "TEXT"), ("parser_match", "INTEGER"), ("shift_id", "TEXT")]
 # app tự sinh client_id: gửi lại cùng phiên (mạng chập chờn / retry) không tạo bản trùng
 _CLIENT_IDX = ("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_client ON sessions(sa_id, client_id) "
                "WHERE client_id IS NOT NULL")

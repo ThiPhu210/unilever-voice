@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from . import audio_codec, db, speaker, stats, storage
 from .auth import Principal, admin_only, owns, principal, router as auth_router
 from .reports import router as reports_router
+from .shifts import router as shifts_router
 from .coaching import analyze
 from .parser import Catalog, parse_transcript
 
@@ -29,6 +30,7 @@ _asr_lock = threading.Semaphore(1)  # chỉ chạy 1 phiên ASR một lúc để
 app = FastAPI(title="Unilever Voice Coach", dependencies=[Depends(principal)])
 app.include_router(auth_router)
 app.include_router(reports_router)
+app.include_router(shifts_router)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -107,6 +109,7 @@ async def create_session(
     sa_id: str = Form("sa01"),
     sa_name: str = Form("SA Demo"),
     store: str = Form(""),
+    shift_id: str = Form(""),
     p: Principal = Depends(principal),
 ):
     if p.kind == "ba":   # BA đã đăng nhập: danh tính lấy từ token, không tin sa_id/sa_name app gửi lên
@@ -117,9 +120,10 @@ async def create_session(
     with open(path, "wb") as f:
         while chunk := await audio.read(1024 * 1024):
             f.write(chunk)
+    sh = db.query("SELECT id FROM shifts WHERE id=? AND sa_id=?", (shift_id, sa_id)) if shift_id else []
     db.execute(
-        "INSERT INTO sessions(id,sa_id,sa_name,store,audio_path,status,created_at) VALUES(?,?,?,?,?,'queued',?)",
-        (sid, sa_id, sa_name, store, path, db.now_str()),
+        "INSERT INTO sessions(id,sa_id,sa_name,store,audio_path,status,created_at,shift_id) VALUES(?,?,?,?,?,'queued',?,?)",
+        (sid, sa_id, sa_name, store, path, db.now_str(), sh[0]["id"] if sh else None),
     )
     background.add_task(_process, sid)
     return {"id": sid, "status": "queued"}
@@ -144,6 +148,7 @@ class SyncItem(BaseModel):
     sku_id: str
     qty: int
     price: int | None = None
+    original_price: int | None = None   # giá catalog/giá gốc lúc nghe; SA sửa giá -> khác `price`
     conf: float = 1.0
     need_confirm: bool = False
     qty_assumed: bool = False
@@ -166,6 +171,7 @@ class SyncIn(BaseModel):
     sa_id: str = "sa01"
     sa_name: str = "SA Demo"
     store: str = ""
+    shift_id: str | None = None         # ca đang mở trên app (xem app/shifts.py)
     asr_engine: str = ""                # vd "ios-speech" / "android-speech"
     parser_version: str = ""
     orders: list[SyncOrder] | None = None   # kết quả parser trên máy (SA đã thấy); None -> server tự parser
@@ -183,7 +189,11 @@ def _sanitize_orders(orders: list[SyncOrder]) -> list[dict]:
             items.append({
                 "raw": it.raw[:200], "qty": it.qty, "qty_assumed": it.qty_assumed, "price": price,
                 "price_missing": price is None, "sku_id": it.sku_id, "sku_name": catalog.skus[it.sku_id]["name"],
-                "conf": max(0.0, min(1.0, it.conf)), "need_confirm": bool(it.need_confirm) or price is None or it.qty == 0,
+                "original_price": it.original_price if (it.original_price is not None and 0 <= it.original_price <= 50_000_000) else None,
+                "conf": max(0.0, min(1.0, it.conf)),
+                # sửa giá so với giá gốc thì đơn phải được xác nhận lại (luật An Hoà)
+                "need_confirm": bool(it.need_confirm) or price is None or it.qty == 0
+                                or (it.original_price is not None and price != it.original_price),
                 "candidates": [{"sku_id": str(c.get("sku_id", ""))[:80], "name": str(c.get("name", ""))[:200], "score": c.get("score", 0)}
                                for c in it.candidates[:3] if isinstance(c, dict)],
             })
@@ -238,14 +248,18 @@ def sync_session(body: SyncIn, p: Principal = Depends(principal)):
         orders = _sanitize_orders(body.orders)
         match, version = int(_signature(orders) == _signature(server_orders)), body.parser_version[:40]
 
+    shift_id = None
+    if body.shift_id:
+        sh = db.query("SELECT id FROM shifts WHERE id=? AND sa_id=?", (body.shift_id, body.sa_id))
+        shift_id = sh[0]["id"] if sh else None
     sid = uuid.uuid4().hex[:12]
     created = _client_time(body.captured_at)
     try:
         db.execute(
             "INSERT INTO sessions(id,sa_id,sa_name,store,status,transcript_text,segments_json,duration,created_at,"
-            "client_id,source,asr_engine,parser_version,parser_match) VALUES(?,?,?,?,'done',?,'[]',?,?,?,'device',?,?,?)",
+            "client_id,source,asr_engine,parser_version,parser_match,shift_id) VALUES(?,?,?,?,'done',?,'[]',?,?,?,'device',?,?,?,?)",
             (sid, body.sa_id, body.sa_name, body.store, body.transcript, body.duration, created,
-             body.client_id, body.asr_engine[:40], version, match),
+             body.client_id, body.asr_engine[:40], version, match, shift_id),
         )
     except Exception:  # noqa - hai request cùng client_id chạy song song: bản thứ hai vi phạm unique index
         if (dup := existing()):
@@ -405,6 +419,7 @@ def get_audio_url(sid: str, p: Principal = Depends(principal)):
 class ItemFix(BaseModel):
     sku_id: str
     qty: int
+    original_price: int | None = None   # giá lúc ghi âm: giữ lại để biết SA đã sửa giá
     price: int | None = None  # đơn giá (VND) / 1 đơn vị SKU; None = chưa có giá
 
 
@@ -421,8 +436,26 @@ def _clean_items(items: list[ItemFix]) -> list[dict]:
             raise HTTPException(400, "invalid price")
         fixed.append({"sku_id": it.sku_id, "sku_name": catalog.skus[it.sku_id]["name"],
                       "qty": it.qty, "price": it.price, "price_missing": it.price is None,
-                      "conf": 1.0, "need_confirm": False, "manual": True})
+                      "conf": 1.0, "need_confirm": False, "manual": True,
+                      **({"original_price": it.original_price} if it.original_price is not None else {})})
     return fixed
+
+
+class ReviewIn(BaseModel):
+    reviewed: bool
+
+
+@app.post("/api/orders/{order_id}/review")
+def review_order(order_id: int, body: ReviewIn, p: Principal = Depends(principal)):
+    """SA đánh dấu "đã kiểm tra" (hoặc bỏ dấu) ở bước cuối ca. Ca đã nộp báo cáo thì khoá."""
+    own = db.query("SELECT s.sa_id, sh.submitted_at FROM orders o JOIN sessions s ON s.id=o.session_id "
+                   "LEFT JOIN shifts sh ON sh.id=s.shift_id WHERE o.id=?", (order_id,))
+    if not own or not owns(p, own[0]["sa_id"]):
+        raise HTTPException(404, "order not found")
+    if own[0]["submitted_at"]:
+        raise HTTPException(409, "Báo cáo đã nộp, không thể sửa")
+    db.execute("UPDATE orders SET reviewed=? WHERE id=?", (int(body.reviewed), order_id))
+    return {"ok": True, "reviewed": body.reviewed}
 
 
 @app.put("/api/orders/{order_id}/items")

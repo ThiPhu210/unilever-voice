@@ -54,7 +54,7 @@ export const listSessions = (s: Settings) =>
   req<SessionRow[]>(s, `/api/sessions?sa_id=${encodeURIComponent(s.saId)}&limit=50`);
 export const getSession = (s: Settings, id: string) => req<SessionDetail>(s, `/api/sessions/${id}`);
 export const getCatalog = (s: Settings) => req<CatalogItem[]>(s, "/api/catalog");
-export const fixOrder = (s: Settings, orderId: number, items: LineIn[]) =>
+export const fixOrder = (s: Settings, orderId: number, items: (LineIn & { original_price?: number })[]) =>
   req(s, `/api/orders/${orderId}/items`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -111,7 +111,7 @@ async function uploadOne(s: Settings, p: Pending): Promise<string> {
     fieldName: "audio",
     mimeType: /\.wav$/i.test(p.uri) ? "audio/wav" : "audio/m4a",
     headers: bearer(s),
-    parameters: { sa_id: p.saId, sa_name: p.saName, store: p.store },
+    parameters: { sa_id: p.saId, sa_name: p.saName, store: p.store, shift_id: p.shiftId ?? "" },
   });
   if (res.status === 401) throw expired();
   if (res.status < 200 || res.status >= 300) throw new Error(`Server trả lỗi ${res.status}`);
@@ -121,7 +121,7 @@ async function uploadOne(s: Settings, p: Pending): Promise<string> {
 /** Bản ghi mới đưa vào hàng đợi. Có `transcript` = đã nhận dạng + tách đơn trên máy (xem RecordScreen). */
 export type NewRecording = {
   uri: string; durationMs?: number; transcript?: string; engine?: string;
-  orders?: ParsedOrder[] | null; parserVersion?: string;
+  orders?: ParsedOrder[] | null; parserVersion?: string; shiftId?: string;
 };
 
 const newClientId = () =>
@@ -141,7 +141,7 @@ async function syncMeta(s: Settings, p: Pending): Promise<{ id: string; audio_ne
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       client_id: p.cid, transcript: p.transcript, duration: p.durationSec, captured_at: p.createdAt,
-      sa_id: p.saId, sa_name: p.saName, store: p.store, asr_engine: p.engine ?? "",
+      sa_id: p.saId, sa_name: p.saName, store: p.store, shift_id: p.shiftId, asr_engine: p.engine ?? "",
       parser_version: p.parserVersion ?? "", orders: p.orders ?? null,
     }),
   });
@@ -149,6 +149,7 @@ async function syncMeta(s: Settings, p: Pending): Promise<{ id: string; audio_ne
 
 /** Gửi file ghi âm (WAV) cho một phiên đã tạo. Server nén AAC rồi lưu S3. Xong thì xoá file trên máy. */
 async function uploadAudioFor(s: Settings, sessionId: string, uri: string): Promise<void> {
+  if (!uri) return;   // phiên không có file ghi âm
   const info = await FileSystem.getInfoAsync(uri);
   if (!info.exists) return;   // file đã bị HĐH dọn: đơn vẫn nguyên vẹn, chỉ mất bản nghe lại
   const res = await FileSystem.uploadAsync(`${s.server}/api/sessions/${sessionId}/audio`, uri, {
@@ -168,7 +169,7 @@ export async function enqueueAndFlush(s: Settings, rec?: string | NewRecording):
   const q = await getQueue();
   if (rec) {
     const r: NewRecording = typeof rec === "string" ? { uri: rec } : rec;
-    const base = { saId: s.saId, saName: s.saName, store: s.store, createdAt: Date.now() };
+    const base = { saId: s.saId, saName: s.saName, store: s.store, createdAt: Date.now(), shiftId: r.shiftId };
     if (r.transcript !== undefined) {
       const cid = newClientId();
       q.push({
@@ -234,3 +235,39 @@ export async function enrollVoiceprint(s: Settings, uri: string, replace: boolea
     throw new Error(detail);
   }
 }
+
+// ---------- Ca làm việc + báo cáo cuối ca (backend app/shifts.py) ----------
+export type ShiftTotals = { orders: number; orders_counted: number; pending_review: number; units: number; revenue: number };
+export type ShiftView = {
+  id: string; day: string; idx: number; store: string; started_at: string; submitted_at: string | null;
+  customers: number | null; note: string | null; status: "open" | "submitted"; totals: ShiftTotals;
+};
+export type ShiftOrder = {
+  id: number; created_at: string; session_id: string; transcript: string; has_audio: boolean;
+  needs_review: boolean; reviewed: boolean; customer_confirm: string;
+  items: { sku_id: string; sku_name: string; qty: number; price: number | null; original_price?: number | null; need_confirm?: boolean }[];
+};
+export type TodayView = { day: string; mtd_before: number; shifts: ShiftView[]; open: ShiftView | null; can_start: boolean; reason: string; next_idx: number };
+
+async function reqJson<T>(s: Settings, path: string, method: string, body?: object): Promise<T> {
+  if (!s.server) throw new Error("Chưa cấu hình địa chỉ server");
+  let res: Response;
+  try {
+    res = await fetch(s.server + path, {
+      method, headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...bearer(s) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch { throw new Error("Không kết nối được tới server. Kiểm tra mạng."); }
+  if (res.status === 401) throw expired();
+  let data: any = null;
+  try { data = await res.json(); } catch {}
+  if (!res.ok) throw new Error(typeof data?.detail === "string" ? data.detail : `Lỗi server ${res.status}`);
+  return data as T;
+}
+export const shiftsToday = (s: Settings) => reqJson<TodayView>(s, "/api/shifts/today", "GET");
+export const startShift = (s: Settings) => reqJson<ShiftView>(s, "/api/shifts", "POST", { store: s.store });
+export const shiftDetail = (s: Settings, id: string) => reqJson<ShiftView & { orders: ShiftOrder[] }>(s, `/api/shifts/${id}`, "GET");
+export const submitShiftReport = (s: Settings, id: string, customers: number, note = "") =>
+  reqJson<ShiftView>(s, `/api/shifts/${id}/report`, "POST", { customers, note });
+export const reviewOrder = (s: Settings, orderId: number, reviewed: boolean) =>
+  reqJson<{ ok: boolean }>(s, `/api/orders/${orderId}/review`, "POST", { reviewed });

@@ -38,6 +38,7 @@ export type Pending = {
   durationSec?: number;
   orders?: ParsedOrder[] | null;   // null: máy chưa có danh mục để tách đơn -> server tách từ transcript
   parserVersion?: string;
+  shiftId?: string;                // ca làm việc (An Hoà) mà bản ghi thuộc về
   sessionId?: string;              // đã tạo phiên trên server; còn lại bước gửi audio
 };
 
