@@ -62,8 +62,12 @@ class Catalog:
                 self.rows.append(row)
                 self.skus[row["sku_id"]] = {
                     "sku_id": row["sku_id"], "name": row["name"], "unit": row["unit"], "barcode": row["barcode"],
-                    "premium": (row.get("premium") or "").strip().lower() in ("1", "true", "x", "yes", "có"),   # cột tuỳ chọn: hàng cao cấp
+                    # Cột tuỳ chọn. premium: có chữ "premium" (hoặc 1/true/x/yes/có) = SKU premium, trống = không phải.
+                    "premium": (row.get("premium") or "").strip().lower() in ("1", "true", "x", "yes", "có", "premium"),
+                    "item_code": (row.get("item_code") or "").strip(), "ps_category": (row.get("ps_category") or "").strip(),
+                    "bu": (row.get("bu") or "").strip(), "brand": (row.get("brand") or "").strip(),
                 }
+                row["premium"] = int(self.skus[row["sku_id"]]["premium"])
                 aliases = [a for a in row["aliases"].split("|") if a.strip()] + [row["name"]]
                 seen: set[tuple[str, str | None]] = set()
                 for a in aliases:
@@ -105,6 +109,8 @@ class Catalog:
 
         best: dict[str, float] = {}
         near: set[str] = set()   # SKU đang được chấm điểm với dung tích chỉ 'gần đúng' lệch bậc 10 (luôn cần xác nhận)
+        q_set = set(plain)
+        extra: dict[str, int] = {}   # số từ của alias tốt nhất MÀ CÂU NÓI KHÔNG CÓ (0 = câu nói bao trọn tên SKU)
         for sku_id, a_words, a_size in self.index:
             a_sorted = " ".join(sorted(a_words.split()))
             s = 0.6 * fuzz.token_set_ratio(sorted_, a_sorted) + 0.4 * fuzz.token_sort_ratio(sorted_, a_sorted)
@@ -119,13 +125,17 @@ class Catalog:
                     s *= {"unit": 0.92, "mag": 0.85}.get(rel, 0.6)
             if s > best.get(sku_id, -1.0):
                 best[sku_id] = s
+                extra[sku_id] = len(set(a_words.split()) - q_set)
                 (near.add if sizes and a_size is not None and a_size not in sizes and rel == "mag" else near.discard)(sku_id)
 
         ranked = sorted(best.items(), key=lambda x: -x[1])
         top, top_s = ranked[0]
         second_s = ranked[1][1] if len(ranked) > 1 else 0.0
         conf = top_s / 100.0
-        if top_s - second_s < 4:  # hai SKU quá sát nhau => mơ hồ
+        # hai SKU quá sát nhau => mơ hồ. Trừ khi SKU đầu khớp TRỌN câu nói (không thừa từ) còn SKU kế còn thừa từ:
+        # "thảo dược 630g" ⊂ "9 thảo dược cổ truyền 630g" -> câu nói là tên SKU ngắn, không phải mơ hồ.
+        exact = len(ranked) > 1 and extra[top] == 0 and extra[ranked[1][0]] > 0
+        if top_s - second_s < 4 and not exact:
             conf = min(conf, 0.6)
         if top in near:           # dung tích nghe lệch bậc 10 (500ml/50ml): luôn để người xác nhận
             conf = min(conf, 0.8)

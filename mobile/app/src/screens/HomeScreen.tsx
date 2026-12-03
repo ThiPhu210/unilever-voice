@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Image, Pressable, View } from 'react-native';
 import { BottomNav, Body, Btn, Card, HardShadow, Pill, Row, Screen, T, useToast } from '../ui/ui';
 import { LinesTable, linesSummary } from '../ui/OrderCards';
 import { greeting, hhmmFromUtc, hoursMinutes, minutesSince } from '../logic/dates';
@@ -45,9 +45,7 @@ export default function HomeScreen({ navigation }: ScreenProps<'Home'>): React.R
     <Screen footer={<BottomNav current="Home" navigation={navigation} />}>
       <Body gap={18}>
         <Row>
-          <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: colors.orange, borderWidth: 2, borderColor: colors.brown, alignItems: 'center', justifyContent: 'center' }}>
-            <T size={16} weight={800}>AH</T>
-          </View>
+          <Image source={require('../../assets/logo.png')} style={{ width: 48, height: 48, borderRadius: 12 }} resizeMode="contain" accessibilityLabel="Logo An Hoà" />
           <View style={{ flex: 1 }}>
             <T size={12} color={colors.muted}>{greeting(now)}</T>
             <T size={18} weight={700} numberOfLines={1}>{state.user?.fullName ?? ''}</T>

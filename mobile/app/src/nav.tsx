@@ -26,6 +26,7 @@ export type ScreenProps<K extends Name> = { navigation: Nav; route: { name: K; p
 
 type Entry = { key: number; name: Name; params: any };
 // Các màn "tab" của thanh dưới: chuyển qua lại thì cắt ngăn xếp về màn đó thay vì chồng thêm.
+const ROOTS: Name[] = ['Home', 'StartShift'];
 const TABS: Name[] = ['Home', 'Orders', 'EndOfShift', 'Account', 'StartShift'];
 
 export function Navigator({ initial, screens }: { initial: Name; screens: { [K in Name]: React.ComponentType<ScreenProps<K>> } }): React.ReactElement {
@@ -40,12 +41,16 @@ export function Navigator({ initial, screens }: { initial: Name; screens: { [K i
       return i >= 0 ? [...s.slice(0, i), mk(name, params)] : [...s, mk(name, params)];
     }),
     replace: (name: Name, params?: any) => setStack((s) => [...s.slice(0, -1), mk(name, params)]),
-    goBack: () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)),
+    // Màn "tab" (Cuối ca, Đơn hàng, Tài khoản) là gốc của ngăn xếp nên quay lại thì về Trang chủ.
+    goBack: () => setStack((s) => {
+      if (s.length > 1) return s.slice(0, -1);
+      return ROOTS.includes(s[0].name) ? s : [mk('Home')];
+    }),
     reset: ({ index, routes }) => setStack(routes.slice(0, index + 1).map((r) => mk(r.name))),
   }), []);
 
   const canBack = useRef(false);
-  canBack.current = stack.length > 1;
+  canBack.current = stack.length > 1 || !ROOTS.includes(stack[0].name);
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!canBack.current) return false;

@@ -24,22 +24,22 @@ BRAND_VI: dict[str, list[str]] = {
     "omo": ["ô mô"],
     "ps": ["pi ét", "pê ét"],                       # đọc chữ P kiểu Anh / kiểu Việt (b/p lẫn nhau do fold lo)
     "closeup": ["clo súp", "cờ lo súp"],
-    "dove": ["đô vơ"],
+    "dove": ["đô vơ", "đô"],
     "sunlight": ["săn lai"],
     "comfort": ["com phót"],
-    "clear": ["cờ lia", "clia", "cái ly"],           # "cái ly": Google/Siri nghe "một clear" thành "một cái ly" (gặp thật ở bản ghi trên Android)
-    "sunsilk": ["săn siu"],
-    "tresemme": ["tre se mê"],
+    "clear": ["cờ lia", "clia", "cái ly", "lia", "clir", "xia"],           # "cái ly": Google/Siri nghe "một clear" thành "một cái ly" (gặp thật ở bản ghi trên Android)
+    "sunsilk": ["săn siu", "sân siu"],
+    "tresemme": ["tre se mê", "trê sa mê", "tre sem mê"],
     "hazeline": ["ha giô lin", "ha ze lin", "hazard"],   # "hazard": Whisper hay viết thẳng chữ Latin sai này (không phải lệch vùng miền)
-    "lifebuoy": ["lai bôi"],
+    "lifebuoy": ["lai bôi", "lai boi"],
     "vaseline": ["va so lin", "va ze lin"],
     "lux": ["lút", "lắc"],
     "rexona": ["re xô na"],
-    "axe": ["ét", "ắc"],
+    "axe": ["ét", "ắc", "éc", "ác", "ách"],
     "surf": ["sốp"],
     "vim": ["vim"],
     "cif": ["síp", "cíp"],
-    "ponds": ["pon"],
+    "ponds": ["pon", "bon", "bôn", "pôn"],
     "knorr": ["cờ nor", "ca nô"],                   # ĐOÁN, chưa có dữ liệu thật: kiểm tra lại
     "simple": ["sim bồ"],
     "walls": ["oan"],                               # ĐOÁN, chưa có dữ liệu thật: kiểm tra lại ("quan"/"goa" đã được fold gộp về "oan")
@@ -81,6 +81,7 @@ TERM_VI: dict[str, list[str]] = {
     "matcha": ["mát cha", "mắt da"],     # "mắt da"/"mắc cha": ASR nghe sai gặp lặp lại trong dữ liệu thật
     "serum": ["se rum", "xê rum"],
     "derma": ["đơ ma", "đe ma"],
+    "biotin": ["bai ô tin", "bi ô tin"],
 }
 _TERM_RULES = [(re.compile(_NB + k + _NE), [p for p in dict.fromkeys(map(_plain, v))]) for k, v in TERM_VI.items()]
 

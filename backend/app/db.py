@@ -60,7 +60,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_sa ON sessions(sa_id);
 -- Danh mục SKU (đồng bộ từ data/sku_catalog.csv mỗi lần API khởi động)
 CREATE TABLE IF NOT EXISTS skus(
     sku_id TEXT PRIMARY KEY, name TEXT NOT NULL, unit TEXT, brand TEXT, aliases TEXT,
-    active INTEGER DEFAULT 1, barcode TEXT);
+    active INTEGER DEFAULT 1, barcode TEXT, item_code TEXT, ps_category TEXT, bu TEXT, premium INTEGER DEFAULT 0);
 
 -- Dữ liệu tổ chức (nạp từ file headcount bằng scripts/import_headcount.py). KHÔNG chứa CCCD/ngày sinh/SĐT/email cá nhân/lương.
 CREATE TABLE IF NOT EXISTS supervisors(
@@ -100,6 +100,7 @@ CREATE INDEX IF NOT EXISTS idx_shifts_sa_day ON shifts(sa_id, day);
 _SESSION_COLS = [("client_id", "TEXT"), ("source", "TEXT"), ("asr_engine", "TEXT"),
                  ("parser_version", "TEXT"), ("parser_match", "INTEGER"), ("shift_id", "TEXT")]
 # app tự sinh client_id: gửi lại cùng phiên (mạng chập chờn / retry) không tạo bản trùng
+_SKU_COLS = [("barcode", "TEXT"), ("item_code", "TEXT"), ("ps_category", "TEXT"), ("bu", "TEXT"), ("premium", "INTEGER DEFAULT 0")]
 _CLIENT_IDX = ("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_client ON sessions(sa_id, client_id) "
                "WHERE client_id IS NOT NULL")
 
@@ -112,7 +113,8 @@ def init():
             for stmt in filter(str.strip, script.split(";")):
                 c.execute(stmt)
             # DB đã có từ trước (bảng skus chưa có cột barcode): thêm cột, rồi mới tạo index
-            c.execute("ALTER TABLE skus ADD COLUMN IF NOT EXISTS barcode TEXT")
+            for col, typ in _SKU_COLS:
+                c.execute(f"ALTER TABLE skus ADD COLUMN IF NOT EXISTS {col} {typ}")
             c.execute("CREATE INDEX IF NOT EXISTS idx_skus_barcode ON skus(barcode)")
             for col, typ in _SESSION_COLS:
                 c.execute(f"ALTER TABLE sessions ADD COLUMN IF NOT EXISTS {col} {typ}")
@@ -120,8 +122,10 @@ def init():
     else:
         with _sqlite() as c:
             c.executescript(script)
-            if "barcode" not in [r[1] for r in c.execute("PRAGMA table_info(skus)")]:
-                c.execute("ALTER TABLE skus ADD COLUMN barcode TEXT")
+            have_sku = [r[1] for r in c.execute("PRAGMA table_info(skus)")]
+            for col, typ in _SKU_COLS:
+                if col not in have_sku:
+                    c.execute(f"ALTER TABLE skus ADD COLUMN {col} {typ}")
             c.execute("CREATE INDEX IF NOT EXISTS idx_skus_barcode ON skus(barcode)")
             have = [r[1] for r in c.execute("PRAGMA table_info(sessions)")]
             for col, typ in _SESSION_COLS:
@@ -164,11 +168,15 @@ def save_orders(session_id: str, parsed: dict, created_at: str | None = None):
 
 def sync_skus(catalog_skus: dict, rows: list[dict] | None = None):
     """Upsert danh mục SKU từ CSV vào bảng skus."""
+    execute("UPDATE skus SET active=0")   # SKU không còn trong CSV: giữ dòng (lịch sử đơn vẫn tra được) nhưng đánh dấu ngừng
     for r in rows or []:
-        brand = r["name"].split()[0]
+        s = catalog_skus.get(r["sku_id"], {})
+        brand = s.get("brand") or r["name"].split()[0]
         execute(
-            "INSERT INTO skus(sku_id,name,unit,brand,aliases,barcode) VALUES(?,?,?,?,?,?) "
+            "INSERT INTO skus(sku_id,name,unit,brand,aliases,barcode,item_code,ps_category,bu,premium) VALUES(?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(sku_id) DO UPDATE SET name=excluded.name, unit=excluded.unit, "
-            "brand=excluded.brand, aliases=excluded.aliases, barcode=excluded.barcode",
-            (r["sku_id"], r["name"], r["unit"], brand, r["aliases"], r.get("barcode") or None),
+            "brand=excluded.brand, aliases=excluded.aliases, barcode=excluded.barcode, item_code=excluded.item_code, "
+            "ps_category=excluded.ps_category, bu=excluded.bu, premium=excluded.premium, active=1",
+            (r["sku_id"], r["name"], r["unit"], brand, r["aliases"], r.get("barcode") or None,
+             s.get("item_code") or None, s.get("ps_category") or None, s.get("bu") or None, int(bool(s.get("premium")))),
         )

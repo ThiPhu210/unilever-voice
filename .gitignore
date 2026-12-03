@@ -9,3 +9,6 @@ mobile/app/node_modules/
 mobile/app/.expo/
 mobile/app/dist/
 .env
+
+*.rar
+*.zip

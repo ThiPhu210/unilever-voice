@@ -56,6 +56,8 @@ export class Catalog {
     const plain = fold(wordsIn.filter((w) => !SIZE_RE.test(w)));
     const sortedQ = [...plain].sort().join(" ");
     const setQ = tokenSet(sortedQ);
+    const qWords = new Set(plain);
+    const extra = new Map<string, number>();   // số từ của alias tốt nhất mà câu nói không có (0 = câu nói bao trọn tên SKU)
     const compactQ = plain.join(" ").replace(/ /g, "");
 
     const best = new Map<string, number>();      // thứ tự chèn = thứ tự gặp đầu tiên (giống dict của Python)
@@ -76,6 +78,9 @@ export class Catalog {
       if (!order.has(row.sku)) order.set(row.sku, order.size);
       if (s > (best.get(row.sku) ?? -1.0)) {
         best.set(row.sku, s);
+        let ex = 0;
+        for (const w of row.set) if (!qWords.has(w)) ex++;
+        extra.set(row.sku, ex);
         if (sizes.length && row.size !== null && !sizes.includes(row.size) && rel === "mag") near.add(row.sku);
         else near.delete(row.sku);
       }
@@ -86,7 +91,9 @@ export class Catalog {
     const [top, topS] = ranked[0];
     const secondS = ranked.length > 1 ? ranked[1][1] : 0.0;
     let conf = topS / 100.0;
-    if (topS - secondS < 4) conf = Math.min(conf, 0.6);   // hai SKU quá sát nhau => mơ hồ
+    // hai SKU quá sát nhau => mơ hồ, trừ khi SKU đầu khớp trọn câu nói (không thừa từ) còn SKU kế còn thừa từ. Giống Python.
+    const exact = ranked.length > 1 && extra.get(top) === 0 && (extra.get(ranked[1][0]) ?? 0) > 0;
+    if (topS - secondS < 4 && !exact) conf = Math.min(conf, 0.6);
     if (near.has(top)) conf = Math.min(conf, 0.8);        // dung tích nghe lệch bậc 10: luôn để người xác nhận
     return {
       sku_id: top,

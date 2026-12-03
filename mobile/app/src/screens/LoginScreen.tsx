@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
-import { Pressable, TextInput, View } from 'react-native';
+import { Image, Pressable, TextInput, View } from 'react-native';
 import { checkBa, login, setPassword } from '../api';
 import { AuthResult } from '../types';
 import { Body, Btn, Screen, T } from '../ui/ui';
@@ -63,10 +63,8 @@ export default function LoginScreen({ server: initialServer, initialCode, notice
     <Screen>
       <Body gap={18}>
         <View style={{ alignItems: 'center', gap: 12, paddingTop: 36 }}>
-          <View style={{ width: 72, height: 72, borderRadius: 24, backgroundColor: colors.orange, borderWidth: 2, borderColor: colors.brown, alignItems: 'center', justifyContent: 'center' }}>
-            <T size={26} weight={800}>AH</T>
-          </View>
-          <T size={24} weight={800}>An Hoà SA</T>
+          <Image source={require('../../assets/logo.png')} style={{ width: 120, height: 120 }} resizeMode="contain" accessibilityLabel="Logo An Hoà" />
+          <T size={24} weight={800}>SA App</T>
           <T size={14} color={colors.muted} align="center">
             {step === 'code' ? 'Đăng nhập để bắt đầu ca làm việc'
               : step === 'login' ? `Mã ${baCode}. Nhập mật khẩu để tiếp tục.`

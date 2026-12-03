@@ -78,7 +78,10 @@ def build(p: Principal, frm: str | None, to: str | None, sa_id: str | None, incl
         "SELECT o.id AS order_id, o.session_id, o.customer_confirm, o.items_json, o.needs_review, o.reviewed, "
         "o.created_at, s.sa_id, s.sa_name, s.store FROM orders o JOIN sessions s ON s.id=o.session_id "
         f"WHERE {' AND '.join(where)} ORDER BY o.created_at, o.id", args)
-    barcode = {r["sku_id"]: r["barcode"] or "" for r in db.query("SELECT sku_id, barcode FROM skus")}
+    meta = {r["sku_id"]: r for r in db.query("SELECT sku_id, barcode, item_code, ps_category, bu, premium FROM skus")}
+    info = lambda sid: {"barcode": (meta.get(sid) or {}).get("barcode") or "", "item_code": (meta.get(sid) or {}).get("item_code") or "",
+                        "ps_category": (meta.get(sid) or {}).get("ps_category") or "", "bu": (meta.get(sid) or {}).get("bu") or "",
+                        "premium": "Premium" if (meta.get(sid) or {}).get("premium") else ""}
     staff, by_name, store_names = _lookups()
     lines, by_sa, by_sku = [], {}, {}
     for o in rows:
@@ -97,11 +100,11 @@ def build(p: Principal, frm: str | None, to: str | None, sa_id: str | None, incl
             lines.append({
                 "timestamp": local, "date": local.date().isoformat(), "time": local.strftime("%H:%M:%S"), "sa_id": o["sa_id"], "sa_name": sa_name,
                 "store_code": store_code, "store": store_name, "session_id": o["session_id"], "order_id": o["order_id"],
-                "reply": REPLY.get(o["customer_confirm"], o["customer_confirm"] or ""), "barcode": barcode.get(it["sku_id"], ""),
+                "reply": REPLY.get(o["customer_confirm"], o["customer_confirm"] or ""), **info(it["sku_id"]),
                 "sku_id": it["sku_id"], "sku_name": it["sku_name"], "qty": it["qty"], "price": price, "amount": amount,
                 "status": _status(it, o)})
             sa["units"] += it["qty"]; sa["skus"].add(it["sku_id"])
-            k = by_sku.setdefault(it["sku_id"], {"sku_id": it["sku_id"], "name": it["sku_name"], "barcode": barcode.get(it["sku_id"], ""),
+            k = by_sku.setdefault(it["sku_id"], {"sku_id": it["sku_id"], "name": it["sku_name"], **info(it["sku_id"]),
                                                  "qty": 0, "orders": 0, "revenue": 0, "priced_qty": 0, "sas": set()})
             k["qty"] += it["qty"]; k["orders"] += 1; k["sas"].add((o["sa_id"] or "").lower())
             if amount is None:
@@ -160,10 +163,12 @@ def to_xlsx(rep: dict) -> bytes:
     ws3 = wb.active
     ws3.title = "Chi tiết"
     _table(ws3, 1, ["Timestamp", "Mã cửa hàng (Store code)", "Tên cửa hàng", "Tên nhân viên", "Mã nhân viên (BA code)", "Mã đơn hàng",
-                    "Mã cuộc tư vấn", "Barcode", "Mã SKU", "Sản phẩm", "Số lượng", "Đơn giá (đ)", "Thành tiền (đ)", "Phản hồi của khách", "Tình trạng"],
+                    "Mã cuộc tư vấn", "Barcode", "Mã SKU", "Sản phẩm", "Số lượng", "Đơn giá (đ)", "Thành tiền (đ)", "Phản hồi của khách", "Tình trạng",
+                    "ITEM CODE", "PS CATEGORY", "BU", "Premium"],
            [[l["timestamp"], l["store_code"], l["store"], l["sa_name"], l["sa_id"], l["order_id"], l["session_id"], l["barcode"], l["sku_id"],
-             l["sku_name"], l["qty"], l["price"], l["amount"], l["reply"], l["status"]] for l in rep["lines"]],
-           money={12, 13}, text={2, 8}, dates={1}, widths=[20, 16, 28, 22, 16, 12, 15, 17, 34, 58, 10, 13, 15, 20, 20])
+             l["sku_name"], l["qty"], l["price"], l["amount"], l["reply"], l["status"],
+             l["item_code"], l["ps_category"], l["bu"], l["premium"]] for l in rep["lines"]],
+           money={12, 13}, text={2, 8, 16}, dates={1}, widths=[20, 16, 28, 22, 16, 12, 15, 17, 34, 58, 10, 13, 15, 20, 20, 14, 24, 22, 10])
     ws = wb.create_sheet("Tổng hợp theo SA")
     d1, d2 = date.fromisoformat(rep["from"]), date.fromisoformat(rep["to"])
     ws["A1"] = "Báo cáo bán hàng SA/BA"; ws["A1"].font = Font(bold=True, size=14, color="3A2316")
@@ -181,9 +186,11 @@ def to_xlsx(rep: dict) -> bytes:
     for c in ws[7 + len(sa)]:
         c.font = Font(bold=True)
     ws2 = wb.create_sheet("Theo SKU")
-    _table(ws2, 1, ["Barcode", "Mã SKU", "Tên SKU", "Số lượng", "Số đơn", "Giá TB (đ)", "Doanh thu (đ)", "Số SA/BA bán"],
-           [[s["barcode"], s["sku_id"], s["name"], s["qty"], s["orders"], s["avg_price"], s["revenue"], s["sas"]] for s in rep["by_sku"]],
-           money={6, 7}, text={1}, widths=[17, 34, 58, 11, 10, 14, 16, 14])
+    _table(ws2, 1, ["Barcode", "Mã SKU", "Tên SKU", "Số lượng", "Số đơn", "Giá TB (đ)", "Doanh thu (đ)", "Số SA/BA bán",
+                     "ITEM CODE", "PS CATEGORY", "BU", "Premium"],
+           [[s["barcode"], s["sku_id"], s["name"], s["qty"], s["orders"], s["avg_price"], s["revenue"], s["sas"],
+             s["item_code"], s["ps_category"], s["bu"], s["premium"]] for s in rep["by_sku"]],
+           money={6, 7}, text={1, 9}, widths=[17, 34, 58, 11, 10, 14, 16, 14, 14, 24, 22, 10])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
