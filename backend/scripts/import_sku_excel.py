@@ -33,9 +33,9 @@ SIZE = re.compile(r"\d+(?:[.,]\d+)?\s?(?:g|gr|ml|kg|l)\b", re.I)
 def clean_name(raw: str, brand: str, strip_pack: bool = True) -> str:
     n = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(raw))).strip()
     unit, m = "", None
-    # Quy cách thùng/vỉ không phải tên SKU: "24x(3x1pc) Bộ" = bộ 3 cái; "10x6c/ vỉ" = vỉ 6 cái. Giữ số cái trong 1 đơn vị bán.
+    # Quy cách thùng/vỉ không phải tên SKU: "24x(3x1pc) Bộ" = bộ 3 cái; "10x6c/ vỉ" chỉ là quy cách thùng -> bỏ hẳn (không đưa vào tên/alias).
     n = re.sub(r"\s*\d+\s*[xX]\s*\(\s*(\d+)\s*[xX]\s*\d+\s*pc\s*\)\s*b[ộo]\b", r" bộ \1", n, flags=re.I)
-    n = re.sub(r"\s*\d+\s*[xX]\s*(\d+)\s*c\s*/\s*vỉ\b", r" vỉ \1", n, flags=re.I)
+    n = re.sub(r"\s*\d+\s*[xX]\s*\d+\s*c\s*/\s*vỉ\b", "", n, flags=re.I)
     if strip_pack:
         m = PACK_SUFFIX.search(n)
         if m:
@@ -49,6 +49,7 @@ def clean_name(raw: str, brand: str, strip_pack: bool = True) -> str:
             n += f" bộ {m.group(2)}"
     n = re.sub(r"\(\s*(bộ \d+)\s*\)", r"\1", n, flags=re.I)     # "(bộ 2)" -> "bộ 2": ngoặc không có nghĩa khi nói
     n = GLUED.sub(" ", n)
+    n = re.sub(r"\bmp\d\b\s*(?=b[ộo]\s*\d)", "", n, flags=re.I)    # "MP2 Bộ 2": MP2 (multipack 2) trùng với "bộ 2"
     n = re.sub(r"anhđào", "anh đào", n, flags=re.I)
     # lỗi gõ tên brand ở từ đầu ("LFEBUOY" -> "LIFEBUOY")
     first, _, rest = n.partition(" ")
@@ -58,9 +59,9 @@ def clean_name(raw: str, brand: str, strip_pack: bool = True) -> str:
             if fuzz.ratio(first.upper(), b.upper()) >= 80:
                 n = f"{b} {rest}"
                 break
-    if not any(c.islower() for c in re.sub(r"\b(?:bộ|vỉ) \d+|\bdây$", "", n)):        # TOÀN CHỮ HOA -> viết hoa chữ đầu từ, giữ brand + dung tích
+    if not any(c.islower() for c in re.sub(r"\bbộ \d+|\bdây$", "", n)):        # TOÀN CHỮ HOA -> viết hoa chữ đầu từ, giữ brand + dung tích
         keep = {w.upper() for w in brand.replace("'", " ").split()} | {brand.upper()}
-        n = " ".join(w if (w.upper() in keep or SIZE.fullmatch(w) or re.fullmatch(r"[\W\d]+|P/S|UV|SPF\d+|\dD", w)) else w.capitalize() for w in n.split())
+        n = " ".join(w if (w.upper() in keep or SIZE.fullmatch(w) or re.fullmatch(r"[\W\d]+|P/S|BCĐR|KĐR|UV|SPF\d+|\dD", w)) else w.capitalize() for w in n.split())
     return re.sub(r"\s+", " ", n).strip()
 
 
@@ -107,11 +108,16 @@ def gen_aliases(name: str, brand: str, limit: int = 14) -> list[str]:
     """Alias theo cách SA nói: "loại sản phẩm - brand - tên SKU - dung tích" ("dầu gội CLEAR 9 thảo dược cổ truyền 630g", BẮT BUỘC có),
     kèm đổi chỗ brand/loại, bỏ loại, bỏ brand, bỏ dung tích, tên SKU rút gọn và bản đã bung viết tắt."""
     name = re.sub(r"[()]", "", name)           # alias là lời nói: không có ngoặc đơn
+    name = re.sub(r"\s+[xX]\s?(\d+)\b(?!\s*[xX\d])", r" bộ \1", name)   # "(x2)" = bộ 2: SA nói "bộ 2", không nói "x2"
+    # Số cây/cái trong thùng ("48 Cây", "12cây", "1c") không ai nói: không có "bộ 2" thì hiểu là 1 cây. Tên SKU vẫn giữ nguyên.
+    name = re.sub(r"\s+\d+\s*(?:cây|cái|c)\b\.?", "", name, flags=re.I).strip()
     typ, b, d, z = split_parts(name, brand)
     d3 = " ".join(d.split()[:3])
+    short = "bàn chải" if typ == "bàn chải đánh răng" else typ     # SA hay nói "bàn chải" thay vì "bàn chải đánh răng"
     cands = [
         [typ, b, d, z],            # loại - brand - tên - dung tích
         [b, typ, d, z],
+        [short, b, d, z],
         [typ, d, b, z],
         [b, d, z],
         [typ, d, z],
@@ -175,13 +181,22 @@ def build(xlsx: str, keep: str | None) -> list[dict]:
         aliases = [a for a in ((o or {}).get("aliases") or "").split("|") if a] + gen_aliases(name, r["brand"])
         res.append({"name": name, "aliases": "|".join(dict.fromkeys(aliases)), "sku_id": sku_id, "barcode": r["barcode"],
                     "item_code": r["item"], "ps_category": r["cat"], "bu": r["bu"], "brand": r["brand"], "premium": r["premium"]})
-    # Bỏ alias mơ hồ: tập từ của alias nằm trọn trong tên/alias bắt buộc của SKU khác (vd "dầu gội LIFEBUOY 640g" khớp nhiều SKU).
+    # Bỏ alias mơ hồ: tập từ của alias nằm trọn trong tên/alias bắt buộc của SKU khác -> hai SKU hoà điểm.
+    # Ngoại lệ: SKU kia chỉ HƠN ở từ chỉ bộ ("bộ 2", "bộ 3"...) -> không nói "bộ" nghĩa là bản 1 cái, SKU ngắn hơn thắng.
     # Alias đầu tiên (loại - brand - tên - dung tích) luôn giữ.
     tk = lambda t: set(re.findall(r"\w+", t.lower()))
+    PACK = {"bộ", "vỉ", "combo", "lố"}
     full = [tk(d["name"]) | tk(d["aliases"].split("|")[0]) for d in res]
+
+    def tie(a: set, j: int) -> bool:
+        if not a <= full[j]:
+            return False
+        extra = full[j] - a
+        return not (extra & PACK and all(w in PACK or w.isdigit() for w in extra))
+
     for i, d in enumerate(res):
         al = d["aliases"].split("|") if d["aliases"] else []
-        keep_ = [a for k, a in enumerate(al) if k == 0 or not any(j != i and tk(a) <= full[j] for j in range(len(res)))]
+        keep_ = [a for k, a in enumerate(al) if k == 0 or not any(j != i and tie(tk(a), j) for j in range(len(res)))]
         d["aliases"] = "|".join(keep_)
     return res
 

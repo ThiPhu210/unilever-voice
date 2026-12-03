@@ -8,6 +8,8 @@ from .phonetics import fold
 from .normalize import normalize
 import re
 
+BO = fold(["bo"])[0]   # token "bộ" sau khi gộp âm
+
 
 def make_sku_id(name: str) -> str:
     """Tạo mã SKU ổn định từ tên: bỏ dấu, chữ thường, nối bằng dấu gạch ngang."""
@@ -115,6 +117,8 @@ class Catalog:
             a_sorted = " ".join(sorted(a_words.split()))
             s = 0.6 * fuzz.token_set_ratio(sorted_, a_sorted) + 0.4 * fuzz.token_sort_ratio(sorted_, a_sorted)
             s = max(s, fuzz.ratio(compact, a_words.replace(" ", "")))
+            if BO in a_words.split() and BO not in q_set:
+                s -= 6.0   # SKU "bộ 2/bộ 3" chỉ chọn khi câu nói có chữ "bộ"; không nói thì là 1 cây/1 cái (SKU lẻ)
             if sizes:
                 if a_size is None:
                     s *= 0.9

@@ -4,6 +4,8 @@
  * (brands.py / canon_tokens / fold chạy ở server), nên app chỉ cần phần so khớp.
  */
 import { fold } from "./phonetics";
+
+const BO = fold(["bo"])[0];   // token "bộ" sau khi gộp âm
 import { ratio, sortTokens, tokenSet, tokenSetRatioSets } from "./fuzz";
 import { SIZE_RE } from "./tokens";
 import { pyRoundTo } from "./util";
@@ -66,6 +68,7 @@ export class Catalog {
     for (const row of this.rows) {
       let s = 0.6 * tokenSetRatioSets(setQ, row.set) + 0.4 * ratio(sortedQ, row.sorted);
       s = Math.max(s, ratio(compactQ, row.compact));
+      if (row.set.has(BO) && !qWords.has(BO)) s -= 6.0;   // SKU "bộ 2/bộ 3" chỉ chọn khi câu nói có chữ "bộ". Giống Python.
       let rel: "unit" | "mag" | null = null;
       if (sizes.length) {
         if (row.size === null) s *= 0.9;

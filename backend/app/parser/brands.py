@@ -82,6 +82,7 @@ TERM_VI: dict[str, list[str]] = {
     "serum": ["se rum", "xê rum"],
     "derma": ["đơ ma", "đe ma"],
     "biotin": ["bai ô tin", "bi ô tin"],
+    "superkid": ["super kids", "su pơ kít", "su pờ kít", "superkids"],
 }
 _TERM_RULES = [(re.compile(_NB + k + _NE), [p for p in dict.fromkeys(map(_plain, v))]) for k, v in TERM_VI.items()]
 
