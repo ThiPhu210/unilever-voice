@@ -15,7 +15,6 @@ import re
 import sys
 import unicodedata
 
-import openpyxl
 from rapidfuzz import fuzz
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -134,6 +133,7 @@ def gen_aliases(name: str, brand: str, limit: int = 14) -> list[str]:
 
 
 def read_excel(path: str) -> list[dict]:
+    import openpyxl   # chỉ script import cần; test (CI) chỉ import clean_name/gen_aliases nên không bắt buộc cài
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     ws = wb.worksheets[0]
     head, out = None, []
