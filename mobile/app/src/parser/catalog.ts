@@ -65,6 +65,7 @@ export class Catalog {
     const best = new Map<string, number>();      // thứ tự chèn = thứ tự gặp đầu tiên (giống dict của Python)
     const order = new Map<string, number>();
     const near = new Set<string>();
+    const sizeCache = new Map<string, { f: number; rel: "unit" | "mag" | null }>();
     for (const row of this.rows) {
       let s = 0.6 * tokenSetRatioSets(setQ, row.set) + 0.4 * ratio(sortedQ, row.sorted);
       s = Math.max(s, ratio(compactQ, row.compact));
@@ -73,9 +74,15 @@ export class Catalog {
       if (sizes.length) {
         if (row.size === null) s *= 0.9;
         else if (!sizes.includes(row.size)) {
-          const rels = new Set(sizes.map((z) => sizeRel(row.size!, z)));
-          rel = rels.has("unit") ? "unit" : rels.has("mag") ? "mag" : null;
-          s *= rel === "unit" ? 0.92 : rel === "mag" ? 0.85 : 0.6;
+          let c = sizeCache.get(row.size);   // chỉ vài dung tích khác nhau trên cả chỉ mục: tính một lần mỗi câu
+          if (!c) {
+            const rels = new Set(sizes.map((z) => sizeRel(row.size!, z)));
+            const r = rels.has("unit") ? "unit" : rels.has("mag") ? "mag" : null;
+            c = { f: r === "unit" ? 0.92 : r === "mag" ? 0.85 : 0.6, rel: r };
+            sizeCache.set(row.size, c);
+          }
+          rel = c.rel;
+          s *= c.f;
         }
       }
       if (!order.has(row.sku)) order.set(row.sku, order.size);

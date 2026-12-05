@@ -79,8 +79,10 @@ class Catalog:
                         toks = canon_tokens(text)
                         size = next((t for t in toks if SIZE_RE.match(t)), None)
                         words = " ".join(fold([t for t in toks if not SIZE_RE.match(t)]))
-                        if (words, size) not in seen:
-                            seen.add((words, size))
+                        # Khoá bỏ qua thứ tự từ: "dầu gội clear X" và "clear dầu gội X" chấm điểm y hệt (token_set/token_sort), giữ bản đầu cho nhỏ chỉ mục
+                        key = (" ".join(sorted(words.split())), size)
+                        if key not in seen:
+                            seen.add(key)
                             self.index.append((row["sku_id"], words, size))
 
     def export_payload(self) -> dict:
@@ -99,6 +101,15 @@ class Catalog:
         """Chuỗi gợi ý cho ASR (initial_prompt) để nghe đúng tên SKU, viết theo cách đọc tiếng Việt (brand theo âm, dung tích bằng chữ)."""
         return ", ".join(vi_text(s["name"]) for s in self.skus.values())
 
+    def _rows(self) -> list:
+        """Dòng chỉ mục kèm giá trị tính sẵn (sắp từ, bản dính liền, tập từ, có chữ "bộ"): dựng một lần, dùng cho mọi lần match."""
+        if getattr(self, "_prep", None) is None or len(self._prep) != len(self.index):
+            self._prep = []
+            for sku_id, a_words, a_size in self.index:
+                ws = a_words.split()
+                self._prep.append((sku_id, a_words, a_size, " ".join(sorted(ws)), a_words.replace(" ", ""), set(ws), BO in ws))
+        return self._prep
+
     def match(self, words: list[str]) -> dict:
         # Có thể có NHIỀU "size" trong một dòng khi ASR chèn rác ("1 .5Kg BS ngừa sâu răng 100g"): chỉ cần MỘT size
         # khớp với alias là đủ (không phạt); chỉ phạt khi KHÔNG size nào khớp. Trước đây chỉ lấy size đầu tiên -> rác thắng.
@@ -113,23 +124,26 @@ class Catalog:
         near: set[str] = set()   # SKU đang được chấm điểm với dung tích chỉ 'gần đúng' lệch bậc 10 (luôn cần xác nhận)
         q_set = set(plain)
         extra: dict[str, int] = {}   # số từ của alias tốt nhất MÀ CÂU NÓI KHÔNG CÓ (0 = câu nói bao trọn tên SKU)
-        for sku_id, a_words, a_size in self.index:
-            a_sorted = " ".join(sorted(a_words.split()))
+        size_cache: dict[str, tuple[float, str | None]] = {}   # a_size -> (hệ số phạt, quan hệ): chỉ vài giá trị khác nhau trên cả chỉ mục
+        for sku_id, a_words, a_size, a_sorted, a_compact, a_set, a_bo in self._rows():
             s = 0.6 * fuzz.token_set_ratio(sorted_, a_sorted) + 0.4 * fuzz.token_sort_ratio(sorted_, a_sorted)
-            s = max(s, fuzz.ratio(compact, a_words.replace(" ", "")))
-            if BO in a_words.split() and BO not in q_set:
+            s = max(s, fuzz.ratio(compact, a_compact))
+            if a_bo and BO not in q_set:
                 s -= 6.0   # SKU "bộ 2/bộ 3" chỉ chọn khi câu nói có chữ "bộ"; không nói thì là 1 cây/1 cái (SKU lẻ)
             if sizes:
                 if a_size is None:
                     s *= 0.9
                 elif a_size not in sizes:
                     # ASR hay đọc lệch đúng một bậc 10 ("năm trăm" thay "năm mươi": 500ml/50ml) -> phạt nhẹ, vẫn bị đánh dấu cần xác nhận
-                    rels = {_size_rel(a_size, z) for z in sizes}
-                    rel = "unit" if "unit" in rels else "mag" if "mag" in rels else None
-                    s *= {"unit": 0.92, "mag": 0.85}.get(rel, 0.6)
+                    if a_size not in size_cache:
+                        rels = {_size_rel(a_size, z) for z in sizes}
+                        rel = "unit" if "unit" in rels else "mag" if "mag" in rels else None
+                        size_cache[a_size] = ({"unit": 0.92, "mag": 0.85}.get(rel, 0.6), rel)
+                    s *= size_cache[a_size][0]
+                    rel = size_cache[a_size][1]
             if s > best.get(sku_id, -1.0):
                 best[sku_id] = s
-                extra[sku_id] = len(set(a_words.split()) - q_set)
+                extra[sku_id] = len(a_set - q_set)
                 (near.add if sizes and a_size is not None and a_size not in sizes and rel == "mag" else near.discard)(sku_id)
 
         ranked = sorted(best.items(), key=lambda x: -x[1])
