@@ -22,7 +22,7 @@ const STOP_NAME = new Set(["a", "nhe", "nha", "ha", "da", "vang", "di", "cua", "
 const OPENERS = new Set(["em", "xin", "cam", "on", "chi", "anh", "chot", "minh", "vay", "oi", "ok", "roi", "gom", "luon", "len", "lay", "them", "dat", "mua",
   "cho", "vang", "da", "a", "nhe", "nha", "ha", "la", "don", "va", "thi", "xong", "day", "gio", "hang", "vao", "bo"]);
 const LEAD_STRIP = new Set(["don", "luon", "cho", "nhe", "la", "gom", "vay"]);
-const AMBIGUOUS = new Set(["nam", "sau", "bon", "bun", "tu"]);
+const AMBIGUOUS = new Set(["nam", "sau", "bon", "bun", "tu", "muoi"]);
 const BATH_PREV = new Set(["sua", "phong", "dau", "bon", "gel"]);
 const PRICE_LEAD = new Set(["gia", "da", "don", "la"]);
 const SENT_END = /[.?!](?=\s|$)/;
@@ -139,6 +139,24 @@ function isNewItemStart(toks: string[], i: number, name: string[], catalog: Cata
   return scoreA >= 100 * MIN_MATCH && scoreA + 0.5 >= top([...trimOpeners(name), toks[i], ...look]);
 }
 
+/** Độ tuổi trong TÊN hàng ("superkid 2-6 tuổi", STT hay nghe "26 tuổi" / "hai đến sáu tuổi"). Giống _age_span (Python). */
+function ageSpan(toks: string[], i: number): [string[], number] | null {
+  const p1 = parseNumber(toks, i);
+  if (!p1) return null;
+  const [v1, j] = p1;
+  if (j < toks.length && toks[j] === "tuoi") {
+    let d = String(v1);
+    if (isInt(toks[i]) && d.length >= 2) d = (d.length <= 3 ? [d[0], d.slice(1)] : [d.slice(0, 2), d.slice(2)]).join(" ");
+    return [[...d.split(" "), "tuoi"], j + 1];
+  }
+  if (j < toks.length && (toks[j] === "den" || toks[j] === "toi" || isInt(toks[j]))) {
+    const k = toks[j] === "den" || toks[j] === "toi" ? j + 1 : j;
+    const p2 = parseNumber(toks, k);
+    if (p2 && p2[1] < toks.length && toks[p2[1]] === "tuoi") return [[String(v1), String(p2[0]), "tuoi"], p2[1] + 1];
+  }
+  return null;
+}
+
 export function scanSegments(text: string, catalog: Catalog | null = null): Seg[] {
   const toks = tokenize(text);
   const segs: Seg[] = [];
@@ -184,6 +202,10 @@ export function scanSegments(text: string, catalog: Catalog | null = null): Seg[
       name.push(sizeNorm(m[1], m[2])); i += 1; continue;
     }
     if (LEAD_STRIP.has(t) && !name.length && qty === null) { i += 1; continue; }
+    if (name.length && price === null) {
+      const age = ageSpan(toks, i);
+      if (age) { name.push(...age[0]); i = age[1]; continue; }
+    }
     if (name.length && price === null && isInt(t) && i + 2 < n && toks[i + 1] === "trong" && isInt(toks[i + 2])) {
       name.push(t, "trong", toks[i + 2]); i += 3; continue;   // "rửa chén 14 trong 1"
     }
@@ -205,7 +227,9 @@ export function scanSegments(text: string, catalog: Catalog | null = null): Seg[
     }
     // Từ nhập nhằng KHÔNG phải số khi đang dở tên hàng, hoặc ngay sau số lượng ("hai bon kem ..." = 2 x Pond's).
     let ambInName = AMBIGUOUS.has(t) && price === null && (trimOpeners(name).length > 0 || qty !== null)
-      && !(i + 1 < n && (toks[i + 1] === "tram" || toks[i + 1] === "muoi" || toks[i + 1] === "chuc"));
+      && !(i + 1 < n && (toks[i + 1] === "tram" || toks[i + 1] === "muoi" || toks[i + 1] === "chuc"))
+      // "muối" (Muối Tre, Muối Hồng) ASR hay viết giống "mười"; chỉ là số khi liền sau là chữ số ("mười lăm ml")
+      && !(t === "muoi" && i + 1 < n && isDigitWord(toks[i + 1]));
     if (ambInName && qty === null && catalog !== null && isNewItemStart(toks, i, name, catalog)) ambInName = false;
     if (!ambInName) {
       const p = parseNumber(toks, i);
