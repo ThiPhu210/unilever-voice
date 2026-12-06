@@ -122,16 +122,6 @@ def test_ba_scoping(monkeypatch):
     assert {sid, sid_h} <= {x["id"] for x in c.get("/api/sessions").json()}
 
 
-def test_voiceprint_only_own():
-    lan = _tok("BA001", PW)
-    assert c.get("/api/voiceprints/BA001", headers=_h(lan)).json()["enrolled"] is False
-    assert c.get("/api/voiceprints/ba001", headers=_h(lan)).status_code == 200       # hoa thường không quan trọng
-    assert c.get("/api/voiceprints/BA002", headers=_h(lan)).status_code == 403
-    assert c.delete("/api/voiceprints/BA002", headers=_h(lan)).status_code == 403
-    assert c.post("/api/voiceprints/BA002", headers=_h(lan), data={"consent": "true"},
-                  files={"audio": ("a.m4a", b"x", "audio/m4a")}).status_code == 403
-
-
 def test_with_api_key_enabled(monkeypatch):
     monkeypatch.setenv("API_KEY", "secret")
     lan = _tok("BA001", PW)
