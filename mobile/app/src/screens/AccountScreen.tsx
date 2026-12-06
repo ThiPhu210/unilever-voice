@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, Switch, View } from 'react-native';
-import { deleteVoiceprint, voiceprintStatus } from '../api';
+import { Pressable, Switch, View } from 'react-native';
 import { saveSettings } from '../storage';
 import { downloadOfflineModel, offlineStatus, OfflineStatus } from '../stt';
-import EnrollScreen from './EnrollScreen';
 import { hhmmFromUtc } from '../logic/dates';
 import { Ionicons } from '@expo/vector-icons';
 import { Body, BottomNav, Btn, Card, Pill, Row, Screen, Sheet, T, Title, useToast } from '../ui/ui';
@@ -34,11 +32,8 @@ export default function AccountScreen({ navigation }: ScreenProps<'Account'>): R
   const [offline, setOffline] = useState<OfflineStatus | null>(null);
   const [offlineMsg, setOfflineMsg] = useState('');
   const [dl, setDl] = useState(false);
-  const [enrolled, setEnrolled] = useState<boolean | null>(null);
-  const [enrolling, setEnrolling] = useState(false);
   const checkOffline = (): void => { offlineStatus().then(setOffline).catch(() => {}); };
   useEffect(() => { checkOffline(); }, []);
-  useEffect(() => { voiceprintStatus(server).then((r) => setEnrolled(r.enrolled)).catch(() => setEnrolled(null)); }, [server.token]);  // eslint-disable-line react-hooks/exhaustive-deps
   const toggleOffline = async (v: boolean): Promise<void> => {
     const next = { ...server, offlineStt: v };
     await saveSettings(next);
@@ -49,7 +44,6 @@ export default function AccountScreen({ navigation }: ScreenProps<'Account'>): R
     try { setOfflineMsg(await downloadOfflineModel()); } catch (e: any) { setOfflineMsg('Không tải được: ' + String(e?.message || e)); }
     finally { setDl(false); checkOffline(); }
   };
-  const removeVoice = (): void => { deleteVoiceprint(server).then(() => setEnrolled(false)).catch((e: any) => toast.show(String(e?.message || e))); };
 
   return (
     <Screen footer={<BottomNav current="Account" navigation={navigation} />}>
@@ -140,15 +134,6 @@ export default function AccountScreen({ navigation }: ScreenProps<'Account'>): R
             {offline?.reason ? <T size={12} color={colors.muted}>Lý do: {offline.reason}.</T> : null}
             {offlineMsg ? <T size={12} color={colors.muted2}>{offlineMsg}</T> : null}
           </Card>
-          <T size={14} weight={700} style={{ marginTop: 8 }}>Giọng nói của bạn</T>
-          <Card style={{ gap: 10 }}>
-            <T size={13} color={colors.muted2}>Đăng ký dấu giọng giúp hệ thống phân biệt lời bạn và lời khách. Chỉ lưu vector đặc trưng, không lưu âm thanh.</T>
-            <Pill text={enrolled === null ? 'Chưa rõ' : enrolled ? 'Đã đăng ký' : 'Chưa đăng ký'} bg={enrolled ? colors.okBg : colors.alertBg} color={enrolled ? colors.okText : colors.alertText} />
-            <Row>
-              <Btn flex small label={enrolled ? 'Đăng ký lại' : 'Đăng ký dấu giọng'} onPress={() => setEnrolling(true)} />
-              {enrolled ? <Btn flex small variant="secondary" label="Xoá dấu giọng" onPress={removeVoice} /> : null}
-            </Row>
-          </Card>
         </View>
 
         <View style={{ gap: 8 }}>
@@ -188,9 +173,6 @@ export default function AccountScreen({ navigation }: ScreenProps<'Account'>): R
           )}
         </Row>
       </Sheet>
-      <Modal visible={enrolling} animationType="slide" onRequestClose={() => setEnrolling(false)}>
-        <EnrollScreen settings={server} alreadyEnrolled={!!enrolled} onClose={(e) => { setEnrolling(false); if (e) setEnrolled(true); }} />
-      </Modal>
       {toast.node}
     </Screen>
   );
