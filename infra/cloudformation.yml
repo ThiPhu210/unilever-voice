@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  Unilever Voice Coach demo - 1 EC2 (Docker) + RDS PostgreSQL + ECR + GitHub OIDC deploy role (SSM, khong can SSH).
+  Unilever Voice Coach (An Hoa SA) - 1 EC2 (Docker) + RDS PostgreSQL + S3 (audio) + ECR + GitHub OIDC deploy role (SSM, khong can SSH).
 
 Parameters:
   GitHubRepo:
@@ -21,11 +21,6 @@ Parameters:
     Default: c6i.xlarge
     AllowedPattern: "^[a-z0-9-]+\\.[a-z0-9]+$"
     Description: 'Loai may EC2. Tai khoan goi Free chi cho loai free-tier (vd m7i-flex.large, c7i-flex.large). Tai khoan Paid: c6i.xlarge.'
-  AsrModel:
-    Type: String
-    Default: nunu-willump/PhoWhisper-medium-ct2
-    AllowedPattern: "^[A-Za-z0-9_./-]+$"
-    Description: 'Model nhan dien giong noi. Mac dinh: PhoWhisper medium tieng Viet. Cac gia tri cu small / medium / large-v3 duoc app tu anh xa sang PhoWhisper cung co (xem backend/app/asr.py). Muon Whisper goc thi dien ten repo day du (vd Systran/faster-whisper-medium).'
   SiteAddress:
     Type: String
     Default: ":80"
@@ -290,7 +285,6 @@ Resources:
           cat > /opt/app/.env <<'ENVEOF'
           API_KEY=${ApiKey}
           DATABASE_URL=postgresql://voiceadmin:${DbPassword}@${Database.Endpoint.Address}:5432/voicecoach
-          ASR_MODEL=${AsrModel}
           SITE_ADDRESS=${SiteAddress}
           AUDIO_BUCKET=${AudioBucket}
           AWS_REGION=${AWS::Region}
