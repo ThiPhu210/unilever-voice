@@ -1,8 +1,6 @@
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
-import { enqueueAndFlush } from '../api';
 import { cachedCatalog, loadCatalog } from '../catalogStore';
 import { formatVnd } from '../logic/format';
 import { ScreenProps } from '../nav';
@@ -12,17 +10,14 @@ import { offlineStatus, SttSession, startStt, sttSupport, transcribeFile } from 
 import { colors } from '../ui/theme';
 import { Body, Btn, Card, Pill, Row, Screen, Sheet, T, useToast } from '../ui/ui';
 
-// Ghi mono 16kHz AAC cho máy không nhận dạng được trên máy (Android < 13): server dịch bằng PhoWhisper.
-const OPTIONS = { ...RecordingPresets.HIGH_QUALITY, sampleRate: 16000, numberOfChannels: 1, bitRate: 48000, isMeteringEnabled: true };
 const MAX_MS = 3 * 60 * 1000; // cuộc tư vấn < 1 phút; quá 3 phút thì tự dừng
 const tick = (): Promise<void> => new Promise<void>((r) => setTimeout(r, 0));
 
 // Màn hình 4: Ghi âm đơn hàng. Ghi âm liên tục (gồm lời xác nhận của khách), chữ hiện theo thời gian thực.
-// Nhận dạng + tách đơn chạy NGAY TRÊN MÁY khi máy hỗ trợ (iOS / Android 13+); máy cũ gửi file cho server dịch.
+// Nhận dạng + tách đơn chạy NGAY TRÊN MÁY (iOS / Android 13+). Không còn luồng gửi âm thanh lên server để dịch: máy không hỗ trợ thì báo rõ lý do.
 export default function RecordScreen({ navigation }: ScreenProps<'Record'>): React.ReactElement {
   const toast = useToast();
-  const { state, server, refresh } = useApp();
-  const recorder = useAudioRecorder(OPTIONS);
+  const { server } = useApp();
   const support = useMemo(() => sttSupport(), []);
   const session = useRef<SttSession | null>(null);
   const offlineRun = useRef(false);
@@ -37,21 +32,14 @@ export default function RecordScreen({ navigation }: ScreenProps<'Record'>): Rea
   const [chips, setChips] = useState<Item[]>([]);
 
   const begin = async (): Promise<void> => {
+    if (!support.ok) return;
     try {
-      if (support.ok) {
-        const cat = await cachedCatalog();
-        offlineRun.current = !!server.offlineStt && (await offlineStatus()).installed;
-        session.current = await startStt({
-          offline: offlineRun.current, hotwords: cat?.hotwords ?? [], onPartial: setText,
-          onEnded: () => { if (session.current) void finish(); },
-        });
-      } else {
-        const perm = await AudioModule.requestRecordingPermissionsAsync();
-        if (!perm.granted) { toast.show('Cần cho phép micro để ghi âm'); return; }
-        await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
-        await recorder.prepareToRecordAsync();
-        recorder.record();
-      }
+      const cat = await cachedCatalog();
+      offlineRun.current = !!server.offlineStt && (await offlineStatus()).installed;
+      session.current = await startStt({
+        offline: offlineRun.current, hotwords: cat?.hotwords ?? [], onPartial: setText,
+        onEnded: () => { if (session.current) void finish(); },
+      });
       startedAt.current = Date.now();
       setRecording(true);
       void activateKeepAwakeAsync('rec');
@@ -95,16 +83,6 @@ export default function RecordScreen({ navigation }: ScreenProps<'Record'>): Rea
     setRecording(false);
     deactivateKeepAwake('rec');
     try {
-      if (!support.ok) {
-        await recorder.stop();
-        const uri = recorder.uri;
-        if (!uri) throw new Error('Không lấy được file ghi âm');
-        const r = await enqueueAndFlush(server, { uri, durationMs: ms, shiftId: state.activeShift?.id });
-        await refresh();
-        toast.show(r.left ? 'Đã lưu trên máy, sẽ gửi khi có mạng' : 'Đã gửi, hệ thống đang dịch giọng nói. Đơn sẽ hiện ở mục Đơn hàng.');
-        navigation.replace('Orders');
-        return;
-      }
       const sess = session.current;
       session.current = null;
       if (!sess) throw new Error('Phiên ghi âm đã kết thúc');
@@ -134,7 +112,6 @@ export default function RecordScreen({ navigation }: ScreenProps<'Record'>): Rea
   const discard = (): void => {
     session.current?.abort();
     session.current = null;
-    if (!support.ok) void recorder.stop().catch(() => {});
     setConfirming(false);
     setRecording(false);
     navigation.goBack();
@@ -149,7 +126,7 @@ export default function RecordScreen({ navigation }: ScreenProps<'Record'>): Rea
         <Row style={{ justifyContent: 'space-between', paddingTop: 16 }}>
           <Row gap={8}>
             <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: recording ? '#E5383B' : colors.dashed }} />
-            <T size={14} weight={700}>{busy ? 'Đang xử lý…' : recording ? 'Đang nghe' : 'Đang khởi động micro…'}</T>
+            <T size={14} weight={700}>{busy ? 'Đang xử lý…' : recording ? 'Đang nghe' : support.ok ? 'Đang khởi động micro…' : 'Không ghi âm được'}</T>
           </Row>
           <T size={22} weight={800}>{mm}:{ss}</T>
         </Row>
@@ -163,8 +140,9 @@ export default function RecordScreen({ navigation }: ScreenProps<'Record'>): Rea
             <T size={16} color={text ? colors.brown : colors.muted}>{text || 'Hãy nói tên sản phẩm, số lượng và giá…'}</T>
           </Card>
         ) : (
-          <Card style={{ borderStyle: 'dashed', borderColor: colors.dashed }}>
-            <T size={13} color={colors.muted2}>Máy này chưa nhận dạng giọng nói trên máy được ({support.reason}). Bản ghi sẽ gửi cho máy chủ dịch; đơn hiện ở mục Đơn hàng sau ít phút.</T>
+          <Card borderColor={colors.alertText} style={{ gap: 6 }}>
+            <T size={14} weight={700} color={colors.alertText}>Máy này chưa ghi âm nhận dạng được</T>
+            <T size={13} color={colors.muted2}>Lý do: {support.reason}. Cần Android 13 trở lên, có dịch vụ giọng nói của Google và đã cấp quyền micro. Bạn vẫn có thể nhập đơn tay ở bước xác nhận.</T>
           </Card>
         )}
 
@@ -188,8 +166,17 @@ export default function RecordScreen({ navigation }: ScreenProps<'Record'>): Rea
       </Body>
 
       <View style={{ flexDirection: 'row', gap: 10, padding: 16, backgroundColor: colors.white, borderTopWidth: 1.5, borderColor: colors.brown }}>
-        <Btn flex label="Huỷ" variant="secondary" onPress={() => setConfirming(true)} />
-        <Btn flex label={busy ? 'Đang xử lý…' : 'Xong'} variant={recording && !busy ? 'primary' : 'blocked'} onPress={() => { if (recording && !busy) void finish(); }} />
+        {support.ok ? (
+          <>
+            <Btn flex label="Huỷ" variant="secondary" onPress={() => setConfirming(true)} />
+            <Btn flex label={busy ? 'Đang xử lý…' : 'Xong'} variant={recording && !busy ? 'primary' : 'blocked'} onPress={() => { if (recording && !busy) void finish(); }} />
+          </>
+        ) : (
+          <>
+            <Btn flex label="Quay lại" variant="secondary" onPress={() => navigation.goBack()} />
+            <Btn flex label="Nhập đơn tay" onPress={() => navigation.replace('Confirm', { transcript: '', seconds: 0, draft: { uri: null, ms: 0, transcript: '', engine: 'manual', orders: null } })} />
+          </>
+        )}
       </View>
 
       <Sheet visible={confirming} onClose={() => setConfirming(false)}>

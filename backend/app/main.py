@@ -1,11 +1,10 @@
 import json
 import os
 import re
-import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel
@@ -25,7 +24,6 @@ catalog = Catalog()
 db.sync_skus(catalog.skus, catalog.rows)
 _CATALOG_INDEX = catalog.export_payload()   # app tải về để tự parser trên máy (xem /api/catalog/index)
 _CATALOG_INDEX_JSON = json.dumps(_CATALOG_INDEX, ensure_ascii=False, separators=(",", ":"))
-_asr_lock = threading.Semaphore(1)  # chỉ chạy 1 phiên ASR một lúc để không tràn RAM
 
 
 app = FastAPI(title="Unilever Voice Coach", dependencies=[Depends(principal)])
@@ -36,55 +34,6 @@ app.include_router(staff_router)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
-@app.on_event("startup")
-def _warm():
-    if os.getenv("PRELOAD_ASR", "0") == "1":
-        def go():
-            try:
-                from . import asr
-                asr._model()
-            except Exception as e:  # noqa
-                print("ASR preload failed:", e)
-        threading.Thread(target=go, daemon=True).start()
-
-
-def _process(session_id: str):
-    """Chạy ASR -> parser -> lưu DB (chạy nền)."""
-    with _asr_lock:
-        try:
-            from . import asr
-            db.execute("UPDATE sessions SET status='processing' WHERE id=?", (session_id,))
-            s = db.query("SELECT audio_path, sa_id FROM sessions WHERE id=?", (session_id,))[0]
-            r = asr.transcribe(s["audio_path"], catalog.hotwords())
-            segments = r["segments"]
-            parsed = parse_transcript(r["text"], catalog)
-            db.execute(
-                "UPDATE sessions SET transcript_text=?, segments_json=?, duration=?, status='done' WHERE id=?",
-                (r["text"], json.dumps(segments, ensure_ascii=False), r["duration"], session_id),
-            )
-            db.save_orders(session_id, parsed)
-        except Exception as e:  # noqa
-            db.execute("UPDATE sessions SET status='error', error=? WHERE id=?", (str(e)[:500], session_id))
-            return
-    _archive_audio(session_id)
-
-
-def _archive_audio(session_id: str):
-    """Luồng cũ (audio lên server, ASR ở server): ASR xong thì nén + chuyển audio sang S3, xoá bản local."""
-    if not storage.s3_enabled():
-        return
-    try:
-        r = db.query("SELECT audio_path, sa_id, created_at FROM sessions WHERE id=?", (session_id,))[0]
-        path = r["audio_path"]
-        if not path or storage.is_s3(path) or not os.path.exists(path):
-            return
-        final, ext = audio_codec.compress(path, os.path.join(storage.AUDIO_DIR, session_id + "_c"))
-        ref = storage.put(final, storage.make_key(r["sa_id"], session_id, r["created_at"], ext))
-        db.execute("UPDATE sessions SET audio_path=? WHERE id=?", (ref, session_id))
-    except Exception as e:  # noqa - lưu S3 hỏng thì giữ file local, không ảnh hưởng đơn hàng
-        print("archive audio failed:", e)
-
-
 @app.get("/api/health")
 def health():
     return {"ok": True, "skus": len(catalog.skus), "db": "postgres" if db.IS_PG else "sqlite"}
@@ -93,33 +42,6 @@ def health():
 @app.get("/api/catalog")
 def get_catalog():
     return list(catalog.skus.values())
-
-
-@app.post("/api/sessions")
-async def create_session(
-    background: BackgroundTasks,
-    audio: UploadFile = File(...),
-    sa_id: str = Form("sa01"),
-    sa_name: str = Form("SA Demo"),
-    store: str = Form(""),
-    shift_id: str = Form(""),
-    p: Principal = Depends(principal),
-):
-    if p.kind == "ba":   # BA đã đăng nhập: danh tính lấy từ token, không tin sa_id/sa_name app gửi lên
-        sa_id, sa_name, store = p.sa_id, p.sa_name, (store or p.store)
-    sid = uuid.uuid4().hex[:12]
-    ext = os.path.splitext(audio.filename or "")[1] or ".m4a"
-    path = os.path.join(AUDIO_DIR, sid + ext)
-    with open(path, "wb") as f:
-        while chunk := await audio.read(1024 * 1024):
-            f.write(chunk)
-    sh = db.query("SELECT id FROM shifts WHERE id=? AND sa_id=?", (shift_id, sa_id)) if shift_id else []
-    db.execute(
-        "INSERT INTO sessions(id,sa_id,sa_name,store,audio_path,status,created_at,shift_id) VALUES(?,?,?,?,?,'queued',?,?)",
-        (sid, sa_id, sa_name, store, path, db.now_str(), sh[0]["id"] if sh else None),
-    )
-    background.add_task(_process, sid)
-    return {"id": sid, "status": "queued"}
 
 
 @app.get("/api/catalog/index")

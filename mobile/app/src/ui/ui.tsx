@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
   Pressable,
   ScrollView,
@@ -40,18 +41,20 @@ export function T({ size = 14, weight = 400, color = colors.brown, style, childr
 }
 
 // ---------- Khung màn hình ----------
-export function Screen({ children, footer }: { children: ReactNode; footer?: ReactNode }): React.ReactElement {
+export function Screen({ children, footer, keyboard }: { children: ReactNode; footer?: ReactNode; keyboard?: boolean }): React.ReactElement {
+  const inner = (<><View style={{ flex: 1 }}>{children}</View>{footer}</>);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <View style={{ flex: 1 }}>{children}</View>
-      {footer}
+      {keyboard ? <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>{inner}</KeyboardAvoidingView> : inner}
     </SafeAreaView>
   );
 }
 
-export function Body({ children, gap = 16 }: { children: ReactNode; gap?: number }): React.ReactElement {
+export type Scroller = { scrollTo: (o: { x?: number; y?: number; animated?: boolean }) => void };
+
+export function Body({ children, gap = 16, scrollRef, bottomPad = 0 }: { children: ReactNode; gap?: number; scrollRef?: React.RefObject<Scroller | null>; bottomPad?: number }): React.ReactElement {
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingTop: 8, gap }} keyboardShouldPersistTaps="handled">
+    <ScrollView ref={scrollRef as React.RefObject<any>} style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingTop: 8, paddingBottom: 20 + bottomPad, gap }} keyboardShouldPersistTaps="handled">
       {children}
     </ScrollView>
   );
@@ -152,12 +155,15 @@ export function useToast(): { show: (msg: string) => void; node: React.ReactElem
 // ---------- Hộp thoại dạng tờ giấy kéo từ dưới lên ----------
 export function Sheet({ visible, onClose, children }: { visible: boolean; onClose: () => void; children: ReactNode }): React.ReactElement {
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(74,42,20,0.45)', justifyContent: 'flex-end' }}>
-        <View accessibilityViewIsModal style={{ backgroundColor: colors.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: 1.5, borderColor: colors.brown, padding: 20, paddingBottom: 28, gap: 14 }}>
-          {children}
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(74,42,20,0.45)', justifyContent: 'flex-end' }}>
+          <Pressable accessibilityLabel="Đóng" style={{ flex: 1 }} onPress={onClose} />
+          <View accessibilityViewIsModal style={{ backgroundColor: colors.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: 1.5, borderColor: colors.brown, padding: 20, paddingBottom: 28, gap: 14 }}>
+            {children}
+          </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

@@ -7,7 +7,7 @@ os.environ.setdefault("AUDIO_DIR", tempfile.mkdtemp())
 import pytest
 from fastapi.testclient import TestClient
 
-from app import asr, db
+from app import db
 from app.main import app
 
 c = TestClient(app)
@@ -85,14 +85,19 @@ def _tok(ba, pw):
     return _login(ba, pw).json()["token"]
 
 
+_N = iter(range(1, 1000))
+_TEXT = "Dạ em xin cảm ơn chị, vậy mình chốt 2 omo bột giặt đỏ 9kg 65 nghìn. Dạ ok em."
+
+
 def _upload(tok, **form):
-    return c.post("/api/sessions", headers=_h(tok), files={"audio": ("r.m4a", b"voice", "audio/m4a")}, data=form)
+    """Tạo phiên như app: gửi kết quả nhận dạng (sync) rồi gửi audio. Trả response của bước sync, thêm .json()['id']."""
+    body = {"client_id": f"auth-test-{next(_N):04d}-xxxx", "transcript": _TEXT, "duration": 5.0, **form}
+    r = c.post("/api/sessions/sync", headers=_h(tok), json=body)
+    c.post(f"/api/sessions/{r.json()['id']}/audio", headers=_h(tok), files={"audio": ("r.wav", b"voice", "audio/wav")})
+    return r
 
 
 def test_ba_scoping(monkeypatch):
-    monkeypatch.setattr(asr, "transcribe", lambda p, h="": {
-        "text": "Dạ em xin cảm ơn chị, vậy mình chốt 2 omo bột giặt đỏ 9kg 65 nghìn. Dạ ok em.",
-        "segments": [], "duration": 5.0})
     lan, hoa = _tok("BA001", PW), _tok("BA002", "mat-khau-hoa-1")
     # giả mạo sa_id/sa_name trong form: server bỏ qua, dùng danh tính trong token
     sid = _upload(lan, sa_id="BA002", sa_name="Hacker", store="Cửa hàng riêng").json()["id"]

@@ -102,22 +102,6 @@ export async function downloadAudio(s: Settings, id: string): Promise<string> {
   return res.uri;
 }
 
-async function uploadOne(s: Settings, p: Pending): Promise<string> {
-  // Không dùng FormData + {uri,name,type}: fetch của Expo SDK mới báo "Unsupported FormDataPart implementation".
-  // uploadAsync gửi multipart trực tiếp từ file trên máy (không nạp cả file vào RAM).
-  const res = await FileSystem.uploadAsync(s.server + "/api/sessions", p.uri, {
-    httpMethod: "POST",
-    uploadType: FileSystem.FileSystemUploadType.MULTIPART,
-    fieldName: "audio",
-    mimeType: /\.wav$/i.test(p.uri) ? "audio/wav" : "audio/m4a",
-    headers: bearer(s),
-    parameters: { sa_id: p.saId, sa_name: p.saName, store: p.store, shift_id: p.shiftId ?? "" },
-  });
-  if (res.status === 401) throw expired();
-  if (res.status < 200 || res.status >= 300) throw new Error(`Server trả lỗi ${res.status}`);
-  return JSON.parse(res.body).id as string;
-}
-
 /** Bản ghi mới đưa vào hàng đợi. Có `transcript` = đã nhận dạng + tách đơn trên máy (xem RecordScreen). */
 export type NewRecording = {
   uri: string; durationMs?: number; transcript?: string; engine?: string;
@@ -170,15 +154,13 @@ export async function enqueueAndFlush(s: Settings, rec?: string | NewRecording):
   if (rec) {
     const r: NewRecording = typeof rec === "string" ? { uri: rec } : rec;
     const base = { saId: s.saId, saName: s.saName, store: s.store, createdAt: Date.now(), shiftId: r.shiftId };
-    if (r.transcript !== undefined) {
+    {
       const cid = newClientId();
       q.push({
         ...base, uri: await keepFile(r.uri, cid), cid, transcript: r.transcript, engine: r.engine,
         durationSec: r.durationMs !== undefined ? r.durationMs / 1000 : undefined,
         orders: r.orders ?? null, parserVersion: r.parserVersion,
       });
-    } else {
-      q.push({ ...base, uri: r.uri });
     }
   }
   const left: Pending[] = [];
@@ -195,9 +177,8 @@ export async function enqueueAndFlush(s: Settings, rec?: string | NewRecording):
           if (!r.duplicate) ids.push(r.id);
         }
         await uploadAudioFor(s, p.sessionId, p.uri);   // bước 2: audio (lỗi -> giữ lại, lần sau chỉ gửi lại bước này)
-      } else {
-        ids.push(await uploadOne(s, p));          // luồng cũ: gửi audio cho server dịch
       }
+      // bản ghi kiểu cũ (chỉ có file âm thanh, chờ server dịch): server không còn dịch giọng nói nữa -> bỏ qua, không giữ lại
     } catch (e: any) {
       const m = String(e?.message || e);
       error = /Network request failed|Failed to fetch/i.test(m)
@@ -210,31 +191,6 @@ export async function enqueueAndFlush(s: Settings, rec?: string | NewRecording):
   return { left: left.length, ids, error };
 }
 export const pendingCount = async () => (await getQueue()).length;
-
-// ---------- Đăng ký giọng nói SA (để hệ thống tách lời SA / lời khách) ----------
-export const voiceprintStatus = (s: Settings) =>
-  req<{ enrolled: boolean; n_samples?: number; updated_at?: string }>(s, `/api/voiceprints/${encodeURIComponent(s.saId)}`);
-
-export const deleteVoiceprint = (s: Settings) =>
-  req<{ ok: boolean }>(s, `/api/voiceprints/${encodeURIComponent(s.saId)}`, { method: "DELETE" });
-
-/** Gửi 1 đoạn ghi mẫu (đọc 3 câu, >= 10 giây). consent=true: SA đã bấm đồng ý trên màn hình. */
-export async function enrollVoiceprint(s: Settings, uri: string, replace: boolean): Promise<void> {
-  const res = await FileSystem.uploadAsync(`${s.server}/api/voiceprints/${encodeURIComponent(s.saId)}`, uri, {
-    httpMethod: "POST",
-    uploadType: FileSystem.FileSystemUploadType.MULTIPART,
-    fieldName: "audio",
-    mimeType: "audio/m4a",
-    headers: bearer(s),
-    parameters: { consent: "true", replace: replace ? "true" : "false" },
-  });
-  if (res.status === 401) throw expired();
-  if (res.status < 200 || res.status >= 300) {
-    let detail = `Server trả lỗi ${res.status}`;
-    try { detail = JSON.parse(res.body).detail || detail; } catch {}
-    throw new Error(detail);
-  }
-}
 
 // ---------- Ca làm việc + báo cáo cuối ca (backend app/shifts.py) ----------
 export type ShiftTotals = { orders: number; orders_counted: number; pending_review: number; units: number; revenue: number };

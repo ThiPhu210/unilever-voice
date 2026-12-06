@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { downloadAudio } from '../api';
 import AudioPlayer from '../AudioPlayer';
 import { cachedCatalog } from '../catalogStore';
 import { plain } from '../format';
-import { Body, Btn, Card, Pill, Row, Screen, Sheet, T, useToast } from '../ui/ui';
+import { Body, Btn, Scroller, Card, Pill, Row, Screen, T, useToast } from '../ui/ui';
 import { hhmm } from '../logic/dates';
 import { formatVnd } from '../logic/format';
 import { ScreenProps } from '../nav';
@@ -35,6 +36,33 @@ const fromOrderLine = (l: OrderLine, i: number): DraftLine => ({
   premium: l.premium
 });
 
+const QTY_MAX = 999;
+const inputBox = { minHeight: 44, borderRadius: 12, borderWidth: 1.5, borderColor: colors.brown, paddingHorizontal: 12, fontSize: 16, color: colors.brown, backgroundColor: colors.white } as const;
+
+/** Ô số lượng: gõ trực tiếp (1–999) hoặc dùng nút +/-. Đang gõ rỗng thì chưa đổi số, rời ô mà rỗng/0 thì trả về số cũ. */
+function QtyInput({ value, onChange, onFocus, label }: { value: number; onChange: (n: number) => void; onFocus: () => void; label: string }): React.ReactElement {
+  const [text, setText] = useState(String(value));
+  useEffect(() => { if (parseInt(text, 10) !== value && text !== '') setText(String(value)); }, [value]);  // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <TextInput
+      value={text}
+      onChangeText={(x: string) => {
+        const d = x.replace(/\D/g, '').slice(0, 3);
+        setText(d);
+        const n = parseInt(d, 10);
+        if (n >= 1) onChange(Math.min(QTY_MAX, n));
+      }}
+      onFocus={onFocus}
+      onBlur={() => { if (!(parseInt(text, 10) >= 1)) setText(String(value)); }}
+      keyboardType="number-pad"
+      selectTextOnFocus
+      maxLength={3}
+      accessibilityLabel={label}
+      style={{ ...inputBox, minWidth: 64, textAlign: 'center', fontWeight: '800' }}
+    />
+  );
+}
+
 // Màn hình 5: Xác nhận đơn. SA nghe lại, chỉnh số lượng, sửa đơn giá (không cần lý do), chọn lại sản phẩm chưa rõ.
 // Đơn còn sản phẩm chưa chắc chắn vẫn lưu được và bị đánh dấu "Cần kiểm tra".
 export default function ConfirmScreen({ navigation, route }: ScreenProps<'Confirm'>): React.ReactElement {
@@ -52,6 +80,17 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<'Confir
   const [editId, setEditId] = useState('');
   const [draftPrice, setDraftPrice] = useState('');
   const [saved, setSaved] = useState<Order | null>(null);
+  const [kbd, setKbd] = useState(false);
+  const scroller = useRef<Scroller>(null);
+  const ys = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const a = Keyboard.addListener('keyboardDidShow', () => setKbd(true));
+    const b = Keyboard.addListener('keyboardDidHide', () => setKbd(false));
+    return () => { a.remove(); b.remove(); };
+  }, []);
+  // Ô nhập nằm trong danh sách cuộn: cuộn thẻ đang sửa lên trên bàn phím
+  const reveal = (id: string): void => { setTimeout(() => scroller.current?.scrollTo({ y: Math.max(0, (ys.current[id] ?? 0) - 8), animated: true }), 300); };
 
   useEffect(() => {
     cachedCatalog().then((c) => { if (c) setSkuList(Object.values(c.skus)); }).catch(() => {});
@@ -144,7 +183,8 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<'Confir
 
   return (
     <Screen
-      footer={
+      keyboard
+      footer={kbd ? null : (
         <View style={{ padding: 16, backgroundColor: colors.white, borderTopWidth: 1.5, borderColor: colors.brown, gap: 10 }}>
           <Row style={{ justifyContent: 'space-between' }}>
             <T size={13} color={colors.muted}>{totalQty} sản phẩm</T>
@@ -155,9 +195,9 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<'Confir
             <Btn flex label={saving ? 'Đang lưu…' : 'Lưu đơn'} onPress={save} />
           </Row>
         </View>
-      }
+      )}
     >
-      <Body gap={12}>
+      <Body gap={12} scrollRef={scroller} bottomPad={kbd ? 120 : 0}>
         <T size={22} weight={800} style={{ paddingTop: 16 }}>Xác nhận đơn</T>
 
         {audioUri ? (
@@ -184,7 +224,8 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<'Confir
           const edited = l.unitPrice !== l.originalPrice;
           const editing = editId === l.id;
           return (
-            <Card key={l.id} borderColor={l.confirmed ? colors.cardBorder : colors.alertText} style={{ gap: 10 }}>
+            <View key={l.id} onLayout={(e) => { ys.current[l.id] = e.nativeEvent.layout.y; }}>
+            <Card borderColor={l.confirmed ? colors.cardBorder : colors.alertText} style={{ gap: 10 }}>
               <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <View style={{ flex: 1 }}>
                   <T size={15} weight={700}>{l.name}</T>
@@ -212,8 +253,8 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<'Confir
                   <Pressable accessibilityLabel="Giảm số lượng" onPress={() => patch(l.id, { qty: Math.max(1, l.qty - 1) })} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1.5, borderColor: colors.brown, alignItems: 'center', justifyContent: 'center' }}>
                     <Ionicons name="remove" size={20} color={colors.brown} />
                   </Pressable>
-                  <T size={16} weight={800} style={{ minWidth: 28 }} align="center">{l.qty}</T>
-                  <Pressable accessibilityLabel="Tăng số lượng" onPress={() => patch(l.id, { qty: Math.min(99, l.qty + 1) })} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1.5, borderColor: colors.brown, alignItems: 'center', justifyContent: 'center' }}>
+                  <QtyInput value={l.qty} label={'Số lượng ' + l.name} onFocus={() => reveal(l.id)} onChange={(n) => patch(l.id, { qty: n })} />
+                  <Pressable accessibilityLabel="Tăng số lượng" onPress={() => patch(l.id, { qty: Math.min(QTY_MAX, l.qty + 1) })} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1.5, borderColor: colors.brown, alignItems: 'center', justifyContent: 'center' }}>
                     <Ionicons name="add" size={20} color={colors.brown} />
                   </Pressable>
                 </Row>
@@ -227,6 +268,7 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<'Confir
                     onChangeText={(t: string) => setDraftPrice(t.replace(/\D/g, '').slice(0, 9))}
                     keyboardType="number-pad"
                     autoFocus
+                    onFocus={() => reveal(l.id)}
                     accessibilityLabel={'Đơn giá mới của ' + l.name}
                     style={{ flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1.5, borderColor: colors.brown, paddingHorizontal: 12, fontSize: 16, color: colors.brown, backgroundColor: colors.white }}
                   />
@@ -244,26 +286,36 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<'Confir
               )}
               {edited ? <Pill text={'Ghi âm: ' + formatVnd(l.originalPrice)} bg={colors.pendingBg} color={colors.pendingText} /> : null}
             </Card>
+            </View>
           );
         })}
 
         <Btn label="Thêm sản phẩm" variant="secondary" onPress={() => setPicker(true)} />
       </Body>
-      <Sheet visible={picker} onClose={() => setPicker(false)}>
-        <T size={18} weight={700}>Thêm sản phẩm</T>
-        <TextInput value={query} onChangeText={setQuery} placeholder="Tìm theo tên sản phẩm" autoFocus accessibilityLabel="Tìm sản phẩm"
-          style={{ minHeight: 44, borderRadius: 12, borderWidth: 1.5, borderColor: colors.brown, paddingHorizontal: 12, fontSize: 16, color: colors.brown, backgroundColor: colors.white }} />
-        <View style={{ maxHeight: 280 }}>
-          <ScrollView keyboardShouldPersistTaps="handled">
-            {matches.length === 0 ? <T size={13} color={colors.muted}>Không tìm thấy sản phẩm (cần tải danh mục khi có mạng).</T> : null}
-            {matches.map((x) => (
-              <Pressable key={x.sku_id} onPress={() => addSku(x)} style={{ minHeight: 44, justifyContent: 'center', borderBottomWidth: 1, borderColor: colors.divider }}>
-                <T size={14}>{x.name}</T>
+      <Modal visible={picker} animationType="slide" onRequestClose={() => setPicker(false)} statusBarTranslucent>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
+          <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 12 }}>
+              <T size={18} weight={700}>Thêm sản phẩm</T>
+              <Pressable accessibilityRole="button" accessibilityLabel="Đóng, không thêm sản phẩm" onPress={() => { setPicker(false); setQuery(''); }} style={{ minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 4 }}>
+                <Ionicons name="close" size={24} color={colors.brown} />
+                <T size={14} weight={700}>Đóng</T>
               </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      </Sheet>
+            </View>
+            <View style={{ paddingHorizontal: 20, paddingVertical: 10 }}>
+              <TextInput value={query} onChangeText={setQuery} placeholder="Tìm theo tên sản phẩm" autoFocus accessibilityLabel="Tìm sản phẩm" style={inputBox} />
+            </View>
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
+              {matches.length === 0 ? <T size={13} color={colors.muted}>Không tìm thấy sản phẩm (cần tải danh mục khi có mạng).</T> : null}
+              {matches.map((x) => (
+                <Pressable key={x.sku_id} onPress={() => addSku(x)} style={{ minHeight: 48, justifyContent: 'center', paddingVertical: 6, borderBottomWidth: 1, borderColor: colors.divider }}>
+                  <T size={14}>{x.name}</T>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </Modal>
       {toast.node}
     </Screen>
   );

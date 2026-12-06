@@ -14,8 +14,6 @@ services:
     build: ./backend
     environment:
       API_KEY: devkey1234567890
-      ASR_MODEL: small
-      PRELOAD_ASR: "0"
       DATABASE_URL: postgresql://voice:voicedev@db:5432/voicecoach
     volumes: [appdata:/data]
     depends_on:

@@ -48,34 +48,6 @@ def test_auth(monkeypatch):
     assert c.get("/api/catalog", headers={"x-api-key": "secret"}).status_code == 200
 
 
-def test_upload_audio_flow(monkeypatch):
-    """Upload audio -> ASR (giả lập) -> parser -> lưu DB -> tải lại audio."""
-    from app import asr
-    monkeypatch.setattr(asr, "transcribe", lambda path, hot="": {
-        "text": "Dạ em xin cảm ơn chị, vậy mình chốt 2 omo bột giặt đỏ 9kg 65 nghìn. Dạ ok em.",
-        "segments": [{"start": 0.0, "end": 4.0, "text": "Dạ em xin cảm ơn chị, vậy mình chốt 2 omo bột giặt đỏ 9kg 65 nghìn."},
-                     {"start": 4.0, "end": 5.0, "text": "Dạ ok em."}],
-        "duration": 5.0})
-    r = c.post("/api/sessions", files={"audio": ("rec.m4a", b"fakeaudio", "audio/m4a")},
-               data={"sa_id": "sa09", "sa_name": "Test", "store": "S1"})
-    assert r.status_code == 200
-    sid = r.json()["id"]
-    s = c.get(f"/api/sessions/{sid}").json()   # background task đã chạy xong
-    assert s["status"] == "done" and s["duration"] == 5.0 and s["has_audio"]
-    assert s["orders"][0]["items"][0]["sku_id"] == OMO
-    assert len(s["segments"]) == 2
-    assert c.get(f"/api/sessions/{sid}/audio").content == b"fakeaudio"
-
-
-def test_upload_asr_error_is_recorded(monkeypatch):
-    from app import asr
-    def boom(*a, **k): raise RuntimeError("model missing")
-    monkeypatch.setattr(asr, "transcribe", boom)
-    sid = c.post("/api/sessions", files={"audio": ("r.m4a", b"x", "audio/m4a")}).json()["id"]
-    s = c.get(f"/api/sessions/{sid}").json()
-    assert s["status"] == "error" and "model missing" in s["error"]
-
-
 def test_gia_va_sua_gia_va_doanh_thu():
     # dòng clear không đọc giá -> parser bỏ; đơn chỉ có omo (đủ số lượng + giá)
     r = c.post("/api/sessions/text", json={

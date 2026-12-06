@@ -6,7 +6,6 @@ from app.parser.numbers import parse_number
 from app.parser.brands import num_to_vi, vi_text, asr_prompt, SCRIPT, BRAND_VI, _ALIAS_RULES
 from app.parser.phonetics import fold, surface_variants
 from app.parser.normalize import strip_accents
-from app.asr import _resolve_model
 
 CAT = Catalog()
 CLEAR_MEN = "clear-men-dau-goi-nuoc-hoa-warm-forest-350g"
@@ -208,14 +207,6 @@ def test_vi_text_khong_dong_vao_ma_hang():
     assert vi_text("CLEAR 300G, Hazeline 370ml, COMFORT 1LX 1.2L") == \
         "cờ lia ba trăm gam, ha giô lin ba trăm bảy mươi mi li lít, com phót 1LX một phẩy hai lít"
     assert vi_text("P/S KĐR 230g; CLOSEUP 140g; Pond's 50g") == "pi ét KĐR hai trăm ba mươi gam; clo súp một trăm bốn mươi gam; pon năm mươi gam"
-
-
-@pytest.mark.parametrize("env,expected", [
-    ("medium", "nunu-willump/PhoWhisper-medium-ct2"), ("large-v3", "kiendt/PhoWhisper-large-ct2"),
-    ("Systran/faster-whisper-medium", "Systran/faster-whisper-medium"),
-])
-def test_alias_model_cu(env, expected):
-    assert _resolve_model(env) == expected
 
 
 # ---------- Transcript thật (PhoWhisper, giọng lệch): từng lỗi phát hiện ở đây đều có test riêng ----------
