@@ -74,11 +74,11 @@ export type SkuStat = {
   last_sold: string; by_day: { date: string; qty: number; revenue: number }[];
 };
 export type SkuStats = { days: number; dates: string[]; skus: SkuStat[] };
-export type ReportSa = { sa_id: string; sa_name: string; sessions: number; orders: number; units: number; skus: number; revenue: number; missing_price: number };
+export type ReportSa = { sa_id: string; sa_name: string; sessions: number; customers: number; success: number; orders: number; units: number; skus: number; revenue: number; missing_price: number };
 export type ReportSku = { sku_id: string; name: string; barcode: string; qty: number; orders: number; revenue: number; avg_price: number | null; sas: number };
 export type SalesReport = {
   from: string; to: string; sa_id: string; include_declined: boolean; line_count: number;
-  kpi: { sessions: number; orders: number; units: number; revenue: number; skus: number; missing_price: number };
+  kpi: { sessions: number; orders: number; customers: number; success: number; units: number; revenue: number; skus: number; missing_price: number };
   by_sa: ReportSa[]; by_sku: ReportSku[];
 };
 
@@ -99,3 +99,18 @@ export const dm = (d: string) => { const [, m, day] = d.split("-"); return `${da
 export const vndParts = (n: number): [string, string] =>
   n >= 1_000_000 ? [(n / 1_000_000).toLocaleString("vi-VN", { maximumFractionDigits: 2 }), "triệu"]
   : n >= 1000 ? [Math.round(n / 1000).toLocaleString("vi-VN"), "nghìn"] : [String(n), "đ"];
+
+export type StaffRow = {
+  ess_code: string; ba_code: string | null; name: string; position: string | null; level: string | null;
+  bu: string | null; category: string | null; contract_status: string | null; work_status: string | null;
+  joined_at: string | null; left_at: string | null; store_code: string | null; store_name: string | null;
+  province: string | null; sr_ess_code: string | null; sr_name: string | null; updated_at: string | null;
+};
+export type StaffList = { total: number; updated_at: string; items: StaffRow[] };
+export type StaffImportResult = { sheet: string; staff: number; added: number; updated: number; stores: number; supervisors: number; skipped: number };
+
+export function importStaff(file: File): Promise<StaffImportResult> {
+  const fd = new FormData();
+  fd.append("file", file);
+  return api<StaffImportResult>("/api/staff/import", { method: "POST", body: fd });
+}
