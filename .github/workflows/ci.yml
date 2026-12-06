@@ -11,9 +11,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11", cache: pip, cache-dependency-path: backend/requirements.txt }
-      - name: Install (không cần faster-whisper khi test)
+      - name: Install
         working-directory: backend
-        run: pip install fastapi "uvicorn[standard]" python-multipart rapidfuzz pytest httpx
+        run: pip install -r requirements.txt boto3 moto
       - name: Test parser + API
         working-directory: backend
         run: pytest -q
@@ -26,3 +26,21 @@ jobs:
         with: { node-version: 20, cache: npm, cache-dependency-path: web/package-lock.json }
       - working-directory: web
         run: npm ci && npm run build
+
+  # Parser chạy trên máy (TypeScript) phải ra KẾT QUẢ GIỐNG HỆT parser Python của server: sinh bộ ca mẫu từ Python rồi so.
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install rapidfuzz
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: mobile/app/package-lock.json }
+      - name: Typecheck app
+        working-directory: mobile/app
+        run: npm ci && npx tsc --noEmit
+      - name: Parser TypeScript = parser Python
+        run: |
+          (cd backend && python scripts/export_parser_fixtures.py ../mobile/app/scripts/fixtures)
+          (cd mobile/app && npm run test:parser)

@@ -6,7 +6,7 @@ GitHub Actions đăng nhập AWS bằng **OIDC** (không lưu access key) và de
 ```
 git push main ─► GitHub Actions ─► test ─► build 2 image ─► push ECR ─► SSM gửi lệnh ─► EC2 pull & up
                                                                                       │
- Mobile app (Expo) ──http(s)──► EC2:80/443 [Caddy] ─► /api → FastAPI (ASR + parser + SQLite)
+ Mobile app (Expo) ──http(s)──► EC2:80/443 [Caddy] ─► /api → FastAPI (parser + báo cáo + DB)
  Web Coach (browser) ───────────────────────────────► / → React build
 ```
 
@@ -48,7 +48,6 @@ Muốn deploy lại không cần sửa code: Actions → Deploy to AWS → *Run 
 ## Bước 5. Kiểm tra
 - Mở `http://<PublicIp>` → đăng nhập bằng ApiKey.
 - Nạp dữ liệu mẫu để xem dashboard: `./scripts/seed_demo.sh http://<PublicIp> <ApiKey>`
-- Lần đầu API tải model Whisper (~500 MB cho `small`) nên cuộc ghi âm đầu tiên có thể chờ vài phút.
 - Xem log trên server: EC2 Console → chọn instance → *Connect* → tab **Session Manager** → Connect, rồi:
   `cd /opt/app && sudo docker compose logs -f api`
 
@@ -80,6 +79,6 @@ Sang tab **Ghi âm** → *Bắt đầu tư vấn* → nói thử câu chốt đ�
 | iOS/Android bản build riêng không gọi được `http://` | Bản build thật cần HTTPS → làm Bước 7 |
 
 ## Việc cần làm trước khi chạy thật
-- Thay `backend/data/sku_catalog.csv` bằng danh mục SKU thật + alias (cách gọi, cách ASR hay nghe sai).
+- Thay `backend/data/sku_catalog.csv` bằng danh mục SKU thật + alias (cách gọi, cách người nói/bộ nhận dạng hay nói sai).
 - Biển thông báo/đồng ý ghi âm khách theo Nghị định 13/2023/NĐ-CP; chính sách lưu trữ audio.
 - Nâng cấp: SQLite → RDS, audio → S3, thêm đăng nhập từng người dùng (Cognito), tách người nói.

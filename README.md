@@ -1,11 +1,11 @@
 # Unilever Voice Coach
 
 Ghi âm hội thoại SA/BA – khách → dịch transcript → tự bắt SKU + số lượng từ câu chốt đơn mẫu → web Coach.
-**Không dùng LLM** (ASR + regex/fuzzy matching).
+**Không dùng LLM** (nhận dạng giọng nói trên máy + regex/fuzzy matching).
 
 | Thư mục | Nội dung |
 |---|---|
-| `backend/` | FastAPI, faster-whisper, parser SKU, SQLite, test (`pytest`) |
+| `backend/` | FastAPI, parser SKU, SQLite, test (`pytest`) |
 | `web/` | Web Coach (React + Vite + Recharts), build thành image Caddy |
 | `mobile/` | App React Native (Expo): ghi âm, upload offline-queue, xác nhận/sửa SKU |
 | `infra/` | CloudFormation: EC2 + ECR + IAM OIDC cho GitHub |

@@ -5,8 +5,6 @@ services:
     environment:
       DB_PATH: /data/app.db
       AUDIO_DIR: /data/audio
-      HF_HOME: /data/hf
-      PRELOAD_ASR: "1"
     volumes:
       - appdata:/data
     restart: unless-stopped

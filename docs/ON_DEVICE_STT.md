@@ -14,7 +14,7 @@ SA bấm ghi ──► expo-speech-recognition (Siri / Google): vừa nhận d�
 ```
 
 Máy **không đủ điều kiện** (Android ≤ 12, không có dịch vụ giọng nói Google, không bật Siri, bản build thiếu module…)
-hoặc bộ nhận dạng trả rỗng → luồng cũ: ghi m4a, gửi audio, server dịch bằng PhoWhisper. `sttSupport()` quyết định lúc chạy,
+hoặc bộ nhận dạng trả rỗng → không ghi âm được (app báo lý do, cho nhập đơn tay); server không còn dịch giọng nói. `sttSupport()` quyết định lúc chạy,
 nên không cần danh sách máy cố định.
 
 ## Cài đặt app
@@ -63,3 +63,9 @@ Trong lúc triển khai, cột `sessions.parser_match` cho biết đơn app tác
   (Android cần tải gói ngôn ngữ vi-VN offline; chất lượng khác).
 * Đơn tạo lúc offline chỉ xem được ở màn "Chờ gửi" trước khi bấm gửi; sau đó nằm trong hàng đợi đến khi có mạng.
 * Đã bỏ tách người nói (SA/khách) ở luồng trên máy: `coaching` chạy trên toàn văn như phiên chưa đăng ký giọng.
+
+## Chế độ offline (tuỳ chọn, Cài đặt > Nhận dạng giọng nói)
+
+* Bật `requiresOnDeviceRecognition` + (Android) `androidRecognitionServicePackage: "com.google.android.as"`: không gửi âm thanh đi, không cần mạng.
+* Cần gói vi-VN trên máy: `offlineStatus()` kiểm tra, `downloadOfflineModel()` yêu cầu tải (Android 13: hộp thoại hệ thống; 14+: tải ngầm). iOS: tải ở Cài đặt > Bàn phím > Đọc chính tả.
+* Chưa cài gói thì app tự dùng online (không lỗi). `engine` gửi lên server có hậu tố `-offline` để so chất lượng offline/online.
