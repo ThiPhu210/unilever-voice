@@ -46,7 +46,7 @@ def _status(it: dict, o: dict) -> str:
 def _lookups() -> tuple[dict, dict, dict]:
     """(nhân viên theo mã BA, mã cửa hàng theo tên, tên cửa hàng theo mã). Mã BA trùng: ưu tiên người chưa nghỉ, mới cập nhật nhất."""
     staff: dict[str, dict] = {}
-    for r in db.query("SELECT ba_code, name, store_code FROM staff WHERE ba_code IS NOT NULL AND ba_code<>'' "
+    for r in db.query("SELECT ba_code, name, store_code, ess_code FROM staff WHERE ba_code IS NOT NULL AND ba_code<>'' "
                       "ORDER BY CASE WHEN left_at IS NULL THEN 0 ELSE 1 END, updated_at DESC"):
         staff.setdefault(r["ba_code"].strip().lower(), r)
     by_name: dict[str, list[str]] = {}
@@ -91,7 +91,7 @@ def build(p: Principal, frm: str | None, to: str | None, sa_id: str | None, incl
         store_name = o["store"] or store_names.get(store_code, "")
         sa_name = o["sa_name"] or st.get("name") or ""
         sa = by_sa.setdefault((o["sa_id"] or "").lower(), {
-            "sa_id": o["sa_id"], "sa_name": o["sa_name"], "sessions": set(), "orders": 0, "units": 0,
+            "sa_id": o["sa_id"], "sa_name": o["sa_name"], "ess_code": st.get("ess_code") or "", "sessions": set(), "orders": 0, "units": 0,
             "revenue": 0, "missing_price": 0, "skus": set()})
         sa["sessions"].add(o["session_id"]); sa["orders"] += 1
         for it in json.loads(o["items_json"]):
@@ -99,6 +99,7 @@ def build(p: Principal, frm: str | None, to: str | None, sa_id: str | None, incl
             amount = it["qty"] * price if price is not None else None
             lines.append({
                 "timestamp": local, "date": local.date().isoformat(), "time": local.strftime("%H:%M:%S"), "sa_id": o["sa_id"], "sa_name": sa_name,
+                "ess_code": st.get("ess_code") or "",
                 "store_code": store_code, "store": store_name, "session_id": o["session_id"], "order_id": o["order_id"],
                 "reply": REPLY.get(o["customer_confirm"], o["customer_confirm"] or ""), **info(it["sku_id"]),
                 "sku_id": it["sku_id"], "sku_name": it["sku_name"], "qty": it["qty"], "price": price, "amount": amount,
@@ -111,6 +112,29 @@ def build(p: Principal, frm: str | None, to: str | None, sa_id: str | None, incl
                 sa["missing_price"] += 1
             else:
                 sa["revenue"] += amount; k["revenue"] += amount; k["priced_qty"] += it["qty"]
+    # Khách hàng tiếp cận: số khách SA nhập khi nộp báo cáo cuối ca (chỉ ca đã nộp). Tiếp cận THÀNH CÔNG = số đơn chốt.
+    sh_where, sh_args = ["day>=?", "day<=?", "submitted_at IS NOT NULL"], [d1.isoformat(), d2.isoformat()]
+    if sa_id:
+        sh_where.append("lower(sa_id)=?"); sh_args.append(sa_id.strip().lower())
+    shifts = db.query("SELECT id, sa_id, day, idx, store, customers, submitted_at, note FROM shifts "
+                      f"WHERE {' AND '.join(sh_where)} ORDER BY day, idx, sa_id", sh_args)
+    ord_where = "" if include_declined else "AND COALESCE(o.customer_confirm,'none')<>'no'"
+    won = {r["shift_id"]: r["n"] for r in db.query(
+        "SELECT s.shift_id AS shift_id, COUNT(*) AS n FROM orders o JOIN sessions s ON s.id=o.session_id "
+        f"WHERE s.shift_id IS NOT NULL {ord_where} GROUP BY s.shift_id")}
+    shift_rows = []
+    for h in shifts:
+        key = (h["sa_id"] or "").lower()
+        st = staff.get(key, {})
+        sa = by_sa.setdefault(key, {"sa_id": h["sa_id"], "sa_name": st.get("name") or "", "ess_code": st.get("ess_code") or "", "sessions": set(), "orders": 0, "units": 0,
+                                    "revenue": 0, "missing_price": 0, "skus": set()})
+        sa["customers"] = sa.get("customers", 0) + (h["customers"] or 0)
+        shift_rows.append({"day": h["day"], "idx": h["idx"], "sa_id": h["sa_id"], "ess_code": st.get("ess_code") or "", "sa_name": sa.get("sa_name") or st.get("name") or "",
+                           "store": h["store"] or "", "customers": h["customers"] or 0, "success": won.get(h["id"], 0),
+                           "submitted_at": h["submitted_at"], "note": h["note"] or ""})
+    for a in by_sa.values():
+        a.setdefault("customers", 0)
+        a["success"] = a["orders"]
     sa_rows = sorted(({**a, "sessions": len(a["sessions"]), "skus": len(a["skus"])} for a in by_sa.values()), key=lambda a: -a["revenue"])
     sku_rows = sorted(({**k, "sas": len(k["sas"]), "avg_price": round(k["revenue"] / k["priced_qty"]) if k["priced_qty"] else None,
                         } for k in by_sku.values()), key=lambda k: -k["qty"])
@@ -118,9 +142,9 @@ def build(p: Principal, frm: str | None, to: str | None, sa_id: str | None, incl
         del k["priced_qty"]
     return {
         "from": d1.isoformat(), "to": d2.isoformat(), "sa_id": sa_id or "", "include_declined": include_declined,
-        "kpi": {"sessions": sum(a["sessions"] for a in sa_rows), "orders": len(rows), "units": sum(a["units"] for a in sa_rows),
+        "kpi": {"sessions": sum(a["sessions"] for a in sa_rows), "orders": len(rows), "customers": sum(a["customers"] for a in sa_rows), "success": len(rows), "units": sum(a["units"] for a in sa_rows),
                 "revenue": sum(a["revenue"] for a in sa_rows), "skus": len(sku_rows), "missing_price": sum(a["missing_price"] for a in sa_rows)},
-        "by_sa": sa_rows, "by_sku": sku_rows, "lines": lines,
+        "by_sa": sa_rows, "by_sku": sku_rows, "lines": lines, "shifts": shift_rows,
     }
 
 
@@ -162,35 +186,45 @@ def to_xlsx(rep: dict) -> bytes:
     wb = Workbook()
     ws3 = wb.active
     ws3.title = "Chi tiết"
-    _table(ws3, 1, ["Timestamp", "Mã cửa hàng (Store code)", "Tên cửa hàng", "Tên nhân viên", "Mã nhân viên (BA code)", "Mã đơn hàng",
+    _table(ws3, 1, ["Timestamp", "Mã cửa hàng (Store code)", "Tên cửa hàng", "Tên nhân viên", "Mã nhân viên (BA code)", "ESS Code", "Mã đơn hàng",
                     "Mã cuộc tư vấn", "Barcode", "Mã SKU", "Sản phẩm", "Số lượng", "Đơn giá (đ)", "Thành tiền (đ)", "Phản hồi của khách", "Tình trạng",
                     "ITEM CODE", "PS CATEGORY", "BU", "Premium"],
-           [[l["timestamp"], l["store_code"], l["store"], l["sa_name"], l["sa_id"], l["order_id"], l["session_id"], l["barcode"], l["sku_id"],
+           [[l["timestamp"], l["store_code"], l["store"], l["sa_name"], l["sa_id"], l["ess_code"], l["order_id"], l["session_id"], l["barcode"], l["sku_id"],
              l["sku_name"], l["qty"], l["price"], l["amount"], l["reply"], l["status"],
              l["item_code"], l["ps_category"], l["bu"], l["premium"]] for l in rep["lines"]],
-           money={12, 13}, text={2, 8, 16}, dates={1}, widths=[20, 16, 28, 22, 16, 12, 15, 17, 34, 58, 10, 13, 15, 20, 20, 14, 24, 22, 10])
+           money={13, 14}, text={2, 6, 9, 17}, dates={1}, widths=[20, 16, 28, 22, 16, 18, 12, 15, 17, 34, 58, 10, 13, 15, 20, 20, 14, 24, 22, 10])
     ws = wb.create_sheet("Tổng hợp theo SA")
     d1, d2 = date.fromisoformat(rep["from"]), date.fromisoformat(rep["to"])
     ws["A1"] = "Báo cáo bán hàng SA/BA"; ws["A1"].font = Font(bold=True, size=14, color="3A2316")
     ws["A2"] = f"Từ {d1:%d/%m/%Y} đến {d2:%d/%m/%Y} (giờ Việt Nam)"
     ws["A3"] = f"SA/BA: {rep['sa_id'] or 'tất cả'}"
     ws["A4"] = "Gồm cả đơn khách từ chối" if rep["include_declined"] else "Không tính đơn khách từ chối"
-    ws["A5"] = "Dòng chưa có giá không tính vào doanh thu"
+    ws["A5"] = "Dòng chưa có giá không tính vào doanh thu. Khách hàng tiếp cận = số khách SA nhập khi nộp báo cáo cuối ca; tiếp cận thành công = số đơn chốt"
     for r in (3,):
         ws.cell(row=r, column=1).data_type = "s"
     k = rep["kpi"]
-    sa = [[a["sa_id"], a["sa_name"], a["sessions"], a["orders"], a["units"], a["skus"], a["revenue"], a["missing_price"]] for a in rep["by_sa"]]
-    sa.append(["Tổng cộng", "", k["sessions"], k["orders"], k["units"], k["skus"], k["revenue"], k["missing_price"]])
-    _table(ws, 7, ["Mã SA/BA", "Tên SA/BA", "Số cuộc tư vấn", "Số đơn", "Số sản phẩm", "Số SKU khác nhau", "Doanh thu (đ)", "Dòng thiếu giá"],
-           sa, money={7}, widths=[14, 26, 14, 10, 14, 16, 16, 14])
+    sa = [[a["sa_id"], a["ess_code"], a["sa_name"], a["sessions"], a["customers"], a["success"], a["orders"], a["units"], a["skus"], a["revenue"], a["missing_price"]]
+          for a in rep["by_sa"]]
+    sa.append(["Tổng cộng", "", "", k["sessions"], k["customers"], k["success"], k["orders"], k["units"], k["skus"], k["revenue"], k["missing_price"]])
+    _table(ws, 7, ["Mã SA/BA", "ESS Code", "Tên SA/BA", "Số cuộc tư vấn", "Khách hàng tiếp cận", "Khách hàng tiếp cận thành công", "Số đơn", "Số sản phẩm",
+                   "Số SKU khác nhau", "Doanh thu (đ)", "Dòng thiếu giá"],
+           sa, money={10}, text={2}, widths=[14, 18, 26, 14, 16, 20, 10, 14, 16, 16, 14])
     for c in ws[7 + len(sa)]:
         c.font = Font(bold=True)
+    ws4 = wb.create_sheet("Theo ca")
+    _table(ws4, 1, ["Ngày", "Ca", "Mã SA/BA", "ESS Code", "Tên SA/BA", "Cửa hàng", "Khách hàng tiếp cận", "Khách hàng tiếp cận thành công", "Giờ nộp báo cáo", "Ghi chú"],
+           [[date.fromisoformat(h["day"]), h["idx"], h["sa_id"], h["ess_code"], h["sa_name"], h["store"], h["customers"], h["success"], h["submitted_at"], h["note"]]
+            for h in rep["shifts"]],
+           dates=set(), text={4}, widths=[12, 6, 14, 18, 24, 28, 16, 22, 20, 40])
+    for row in ws4.iter_rows(min_row=2, max_col=1):
+        row[0].number_format = "dd/mm/yyyy"
     ws2 = wb.create_sheet("Theo SKU")
     _table(ws2, 1, ["Barcode", "Mã SKU", "Tên SKU", "Số lượng", "Số đơn", "Giá TB (đ)", "Doanh thu (đ)", "Số SA/BA bán",
                      "ITEM CODE", "PS CATEGORY", "BU", "Premium"],
            [[s["barcode"], s["sku_id"], s["name"], s["qty"], s["orders"], s["avg_price"], s["revenue"], s["sas"],
              s["item_code"], s["ps_category"], s["bu"], s["premium"]] for s in rep["by_sku"]],
            money={6, 7}, text={1, 9}, widths=[17, 34, 58, 11, 10, 14, 16, 14, 14, 24, 22, 10])
+    wb.move_sheet("Theo ca", offset=1)   # thứ tự sheet: Chi tiết, Tổng hợp theo SA, Theo SKU, Theo ca
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

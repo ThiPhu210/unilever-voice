@@ -3,7 +3,7 @@ import os
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from . import db, speaker
+from . import db
 from .coaching import OBJECTIONS, analyze
 
 TZ_HOURS = int(os.getenv("TZ_OFFSET_HOURS", "7"))  # Việt Nam UTC+7
@@ -89,8 +89,7 @@ def overview(days: int = 7) -> dict:
         sa = by_sa[(s["sa_id"], s["sa_name"])]
         sa["sessions"] += 1
         if s["transcript_text"]:
-            sp = speaker.split_text(json.loads(s.get("segments_json") or "[]"))
-            a = analyze(s["transcript_text"], *(sp or (None, None)))
+            a = analyze(s["transcript_text"])
             scores.append(a["score"])
             sa["scores"].append(a["score"])
             for o in a["objections"]:

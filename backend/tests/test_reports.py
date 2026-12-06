@@ -80,7 +80,7 @@ def test_migration_db_cu_chua_co_cot_barcode(monkeypatch, tmp_path):
 def test_tong_hop_va_moc_ngay_gio_viet_nam():
     r = _sales().json()
     # tính: A1 (2 dòng) + A2 + B2 ; loại đơn 09/03 23:59 giờ VN và đơn khách từ chối
-    assert r["kpi"] == {"sessions": 2, "orders": 3, "units": 7, "revenue": 320000, "skus": 3, "missing_price": 1}
+    assert r["kpi"] == {"sessions": 2, "orders": 3, "customers": 0, "success": 3, "units": 7, "revenue": 320000, "skus": 3, "missing_price": 1}
     assert r["line_count"] == 4
     an, binh = r["by_sa"][0], r["by_sa"][1]                                       # sắp theo doanh thu giảm dần
     assert (an["sa_id"], an["orders"], an["units"], an["revenue"], an["skus"], an["missing_price"]) == ("RPT01", 2, 4, 200000, 2, 1)
@@ -113,22 +113,23 @@ def test_file_excel():
     assert r.status_code == 200 and "spreadsheetml" in r.headers["content-type"]
     assert r.headers["content-disposition"] == 'attachment; filename="report_2026-03-10_2026-03-11_RPT01.xlsx"'
     wb = openpyxl.load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames == ["Chi tiết", "Tổng hợp theo SA", "Theo SKU"]
+    assert wb.sheetnames == ["Chi tiết", "Tổng hợp theo SA", "Theo SKU", "Theo ca"]
     ws = wb["Chi tiết"]
-    assert [c.value for c in ws[1]][:6] == ["Timestamp", "Mã cửa hàng (Store code)", "Tên cửa hàng", "Tên nhân viên", "Mã nhân viên (BA code)", "Mã đơn hàng"]
+    assert [c.value for c in ws[1]][:6] == ["Timestamp", "Mã cửa hàng (Store code)", "Tên cửa hàng", "Tên nhân viên", "Mã nhân viên (BA code)", "ESS Code"]
     det = list(ws.iter_rows(min_row=2, values_only=True))
     assert len(det) == 3                                                           # A1 (2 dòng) + A2 (1 dòng)
     first = det[0]
     assert first[0] == datetime(2026, 3, 10, 9, 0, 0)                              # timestamp thật, giờ VN (UTC+7)
     assert ws.cell(row=2, column=1).number_format == "dd/mm/yyyy hh:mm:ss"
     assert first[1] == "ST001" and first[2] == "=1+1" and first[3] == "An" and first[4] == "RPT01"
-    assert first[7] == "8934868136576" and first[10:13] == (2, 65000, 130000)      # barcode, số lượng, đơn giá, thành tiền
-    assert det[1][11] is None and det[1][12] is None                               # dòng thiếu giá: để trống, không bịa 0
-    assert ws.cell(row=2, column=8).number_format == "@"                           # barcode là chữ, không thành 8.93E+12
+    assert first[5] == "ERPT1"                                                      # ESS Code của nhân viên
+    assert first[8] == "8934868136576" and first[11:14] == (2, 65000, 130000)      # barcode, số lượng, đơn giá, thành tiền
+    assert det[1][12] is None and det[1][13] is None                               # dòng thiếu giá: để trống, không bịa 0
+    assert ws.cell(row=2, column=9).number_format == "@"                           # barcode là chữ, không thành 8.93E+12
     assert ws.cell(row=2, column=3).data_type == "s"                               # chống công thức độc hại qua tên cửa hàng
     assert det[2][0] == datetime(2026, 3, 11, 0, 30, 0)                            # đơn 17:30 UTC -> 00:30 hôm sau giờ VN
     tot = list(wb["Tổng hợp theo SA"].iter_rows(min_row=8, values_only=True))
-    assert tot[0][:2] == ("RPT01", "An") and tot[-1][0] == "Tổng cộng" and tot[-1][6] == 200000
+    assert tot[0][:3] == ("RPT01", "ERPT1", "An") and tot[-1][0] == "Tổng cộng" and tot[-1][9] == 200000
     sku = {row[1]: row for row in wb["Theo SKU"].iter_rows(min_row=2, values_only=True)}
     assert sku[OMO][0] == "8934868136576" and sku[OMO][3] == 3
 

@@ -76,10 +76,6 @@ CREATE TABLE IF NOT EXISTS staff(
 CREATE INDEX IF NOT EXISTS idx_staff_ba ON staff(ba_code);
 CREATE INDEX IF NOT EXISTS idx_staff_store ON staff(store_code);
 
--- Dấu giọng SA (vector embedding, KHÔNG lưu âm thanh). Dữ liệu sinh trắc học: chỉ lưu khi SA đã đồng ý (consent_at).
-CREATE TABLE IF NOT EXISTS voiceprints(
-    sa_id TEXT PRIMARY KEY, embedding_json TEXT NOT NULL, dim INTEGER, model TEXT,
-    n_samples INTEGER, consent_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 -- Đăng nhập BA (app/auth.py). ba_key = mã BA viết thường. Mật khẩu: băm scrypt (hex) + salt riêng, token chỉ lưu SHA-256.
 CREATE TABLE IF NOT EXISTS ba_auth(
     ba_key TEXT PRIMARY KEY, pw_hash TEXT NOT NULL, pw_salt TEXT NOT NULL,

@@ -122,6 +122,9 @@ def test_ba_scoping(monkeypatch):
     assert {sid, sid_h} <= {x["id"] for x in c.get("/api/sessions").json()}
 
 
+
+
+
 def test_with_api_key_enabled(monkeypatch):
     monkeypatch.setenv("API_KEY", "secret")
     lan = _tok("BA001", PW)
